@@ -11,6 +11,16 @@ metadata:
 > "변환만", "분리만", "이펙트만" 같은 좁은 발화도 예외 없이 이 스킬을 **먼저** 로드한다.
 > 이 스킬이 체인을 판단하고 필요하면 `voice-conversion`, `unmixing`, `effect`,
 > `effect-verification`, `master-volume` 등 단계 스킬을 추가로 로드한다.
+>
+> ⭐ 저장 경로 (2026-11-28 사용자 확정): **신규 작업 완성본은 `I:\Becomp song`**에 저장한다.
+> 경로 소유자는 `I:\code\haruharu\unmixer\delivery_config.py` 한 곳이고 스크립트는
+> `D.resolve()`/`D.find()`를 쓴다. `I:\completesong`은 그 이전 작업(기존 29곡 +
+> 대기 중이던 4곡) 보관용이며 새 작업을 덮어쓰지 않는다.
+>
+> ⭐ 남자 파트 기본값 (2026-11-28 사용자 확정): **여자 메인 + feat 남자**, **남녀 듀엣**곡은
+> 남자 레인/구간을 **+6반음**으로 잡는다. 메구밍 키 기준 +6이면 남자 파트로 충분하다는
+> 판단이며, 더 큰 이동은 하지 않는다. 여성 리드와 반주는 `pitch=0` / `key_shift=0` 유지.
+> 구간 이동은 `gpu_fix_queue.shift_segments()`로 처리하고 경계는 크로스페이드한다.
 
 2026-10-18~10-20 "음악 믹싱" 세션에서 검증된 작업 흐름. 원곡 보컬을 메구밍(meguminV2d_e420) RVC 보컬로 교체하는 커버制作 파이프라인.
 
@@ -23,7 +33,8 @@ I:\code\haruharu\bam\<곡명>\          # 곡별 작업 루트 (yeon, ily, ily2,
     sep\step2\                        # 2단계 분리: (Vocals)/(Instrumental)
     dereverb*\                        # 디리버브 산출물
     work\                             # 변환·패치·AB·로그 전부
-I:\completesong\                      # 최종 납품 (mp3)
+I:\Becomp song\                     # 신규 작업 최종 납품 (mp3, 2026-11-28~)
+I:\completesong\                     # 이전 작업/기존 29곡 보관
 ```
 
 원곡 스템 소스: `H:\` 드라이브 (`H:\연 M.wav`, `H:\홀씨 M.wav`, `H:\I love you M/B/V.wav` 등 — M=리드, B=화음/잔향, V=분리보컬).
@@ -129,14 +140,15 @@ python I:\code\normalize_audio\verify_folder.py I:\completesong   # 디코드 �
 | 분리 모델 폴더 | `I:\code\haruharu\sep_models\` |
 | RVC | in-process: `sys.path.insert(0, r"D:\ApplioV3.2.9")` → `VoiceConverter` (subprocess 아님) |
 | ffmpeg | `c:\ffmpeg\bin\ffmpeg.exe` |
-| 납품 | `I:\completesong\` |
+| 납품(신규) | `I:\Becomp song\` (경로 소유: `delivery_config.py`) |
+| 납품(기존) | `I:\completesong\` — 2026-11-28 이전 작업만, 새 작업 저장 금지 |
 | 납품 규격 | mp3 320k CBR / 44100Hz / stereo / **peak −1.0dBFS** (ffmpeg libmp3lame `-b:a 320k -ar 44100 -ac 2`) |
 
 ## 완성 곡 목록 (과거 이력)
 
 > ⚠️ 아래 파일명은 **과거 bam 세션 규칙**(수식어 포함)이다. 현재 규칙은
-> `I:\completesong\<곡이름>.mp3` — `megumin`/`RVC`/`cover` 등 수식어 금지.
-> 곡 설정 핵심은 지금도 유효한 교훈으로 남긴다.
+> `I:\Becomp song\<곡이름>.mp3` — `megumin`/`RVC`/`cover` 등 수식어 금지.
+> 곡 설정 핵심은 지금도 유효한 교훈으로 남긴다. (경로 변경 전 파일은 `I:\completesong` 보관)
 
 | 곡 | 납품 파일 | 확정 설정 핵심 |
 |----|-----------|----------------|
@@ -158,14 +170,19 @@ python I:\code\normalize_audio\verify_folder.py I:\completesong   # 디코드 �
 - **tone-adjust** — 톤매칭 EQ, 디리버브, 게이트/글리치, 리미터/정규화
 
 ### 🔗 mk-cover (2026-11-25 추가)
-master-volume → I:\\completesong 저장 → **mk-cover** (커버/가수 LUN/가사). I:\\code\\.opencode\\skills\\mk-cover\\
+master-volume → I:\\Becomp song 저장(신규) → **mk-cover** (커버/가수 LUN/가사). I:\\code\\.opencode\\skills\\mk-cover\\
 
 ### 🔗 전체 체인 순서 (2026-11-24 확정, 2026-11-26 레인밸런스 명시)
 ```
 unmix(분리) → [레인검출] → RVC(변환) → rvc-verification → pitch
   → effect(자동 감지/추출/적용) → mix(합산 + 레인별 밸런스) → effect-verification(5축+밸런스)
   → supplement-effect → effect-verification 2차 → 게이트 → 수렴 → master-volume → 저장 → mk-cover
+                                                                                    │
+                                              (저장 후 독립) final-comparison ←──────┘
 ```
+- `final-comparison` — 완성본 mp3 ↔ 원곡을 **프레임 단위**로 대조(음색 제외).
+  "원곡이랑 뭐가 다른지" 요청에 사용. 체인 중간을 바꾸지 않고 처방만 되돌린다.
+  `I:\code\.opencode\skills\final-comparison\`
 음정 수준은 효과 **보다 먼저** 맞춘다. 리버브는 감지된 레인에만 감지된 만큼.
 검증은 mix 직후 자동 실행되며, 과적용/깨짐/음색죽음/보컬묻힘/밋밋함을 잡아
 effect 강도 배율을 되돌려 최대 2회 재조립한다(`assemble.py --no-feedback`로 끔).

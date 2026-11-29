@@ -10,6 +10,17 @@
 
 ---
 
+## 2026-11-27 (6차) — timbre_standard 가짜 `max_dev=8.39` (0Hz 폴백 오탐)
+
+- `test_all.py` 7/8은 `_tara_out2` 정리 삭제로 기준 wav 누락. 남은 후보 conv 3개가 **모두** `warn max_dev=8.39` → 뱅크 b5 의심.
+- 뱅크 b5: `formants_mean[1]=3368.0`, `formants_std[1]=401.5` → `3368/401.5=8.387`. `_band_features()`는 포먼트 추정 실패 시 `[0,0,0]`을 반환하고, `verify()`가 그 0Hz를 측정값으로 z-score에 넣어 가짜 경고가 남. b6도 같은 형태(z=5.82), b3은 LPC 극점이 494.7→2741Hz로 튄 경우(z=10.06).
+- 수정: `timbre_standard.verify()`에서 `got<=0 or ref<=0`은 **미측정으로 제외**, `got>ref*3 또는 got<ref/3`도 추정 실패로 제외, 유효 formant z가 없으면 tilt만 사용. py_compile 통과.
+- 실측: 수정 전 `warn max_dev=10.06`(b3 10.06 / b5 8.39 / b6 5.82) → 수정 후 **`pass max_dev=1.59`**.
+- 기준 wav 부재 대응: 실제 변환 보컬 60~150초(90초)를 `_calibration/timbre_ref_fallback.wav`로 저장(23.8MB), `test_all.py::t_timbre()`가 원본 없을 때만 사용하고 리포트에 "대체 기준"으로 명시. 대체 기준 검증 `pass max_dev=1.9`(4밴드).
+- ⚠️ 대체 기준은 **뱅크 자기검증이 아니라 회귀 검증**이다. 원본 `_tara_out2` 기준이 복구되면 다시 자기검증으로 되돌릴 것.
+
+---
+
 ## 2026-11-27 (5차) — GPU Whisper A/B도 노래에서는 판정 불가 (환각 확정)
 
 - Applio 학습 종료 후 GPU가 비자(222MB/12GB) `diag_ab_gpu.py`로 레모네이드
