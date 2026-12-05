@@ -4,12 +4,19 @@
 #  - GitHub 의 미리검증 릴리스(tag vX.Y.Z-rcN, prerelease)를 내려받아
 #    현재 설치를 건드리지 않는 별도 canary 폴더에 펼친 뒤
 #    파일구성 / 구문 / UTF-8 BOM / VERSION / 회귀 SelfTest 를 검사한다.
+#  - v1.20.0: -LocalZip <사전 빌드 ZIP> 을 주면 GitHub 조회 없이 그 ZIP 을
+#    같은 기준으로 검사한다(RC 를 미리 공개하지 않아도 전 주 검증이 가능).
 #  - 결과는 바탕화면 '자동유지보수_미리검증결과.txt' 에 보고만 한다.
 #  - 자동 삭제·변경·업로드 없음. RC 는 [version] 파서가 무시하므로
 #    주간 자동업데이트(안정 채널)는 이 릴리스를 절대 설치하지 않는다.
 #  - UTF-8 BOM 유지 필수 (PowerShell 5.1)
 # ============================================================
-param([switch]$NoPause)
+param(
+  [switch]$NoPause,
+  # v1.20.0: 사전 빌드된 ZIP 을 직접 검증한다(RC 를 미리 공개하지 않아도 됨).
+  [string]$LocalZip = '',
+  [string]$Tag = ''
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -80,6 +87,43 @@ function Write-VerifyReport {
 
 L '미리검증 시작 (설치본은 변경하지 않습니다)'
 
+$zipPath = $null
+$actual = ''
+if ($LocalZip) {
+  # --- 1L. 로컬 사전 빌드 ZIP 검증 (RC 선공개 없이 전 주 검증) ---
+  $zipFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LocalZip)
+  if (-not (Test-Path -LiteralPath $zipFull -PathType Leaf)) {
+    Add-Row '로컬 ZIP' $false ("없음: " + $LocalZip)
+    Write-VerifyReport -Tag '(로컬 ZIP 없음)' -Summary '확인 불가' -Note '사전 빌드 경로를 확인하세요.'
+    exit 1
+  }
+  $leaf = Split-Path -Leaf $zipFull
+  $localTag = $Tag
+  if (-not $localTag -and $leaf -match 'AutoMaintenance_(v\d+\.\d+\.\d+(?:-rc\d+)?)_') { $localTag = $Matches[1] }
+  $verRaw = ''
+  if ($localTag -match '^v?(\d+\.\d+\.\d+)(?:-rc(\d+))?$') {
+    $verRaw = $Matches[1]
+    $localTag = 'v' + $Matches[1] + $(if ($Matches[2]) { '-rc' + $Matches[2] } else { '' })
+  }
+  if (-not $localTag) { $localTag = '(로컬 ZIP)' }
+  $pick = [pscustomobject]@{ Tag = $localTag; Ver = $verRaw; VerRaw = $verRaw; Rc = 0; Rel = $null }
+  $zipPath = $zipFull
+  L "대상 로컬 ZIP: $($pick.Tag)"
+  Add-Row '배포 자산' $true ('로컬 ZIP: ' + $leaf)
+  $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sumFile = $zipFull + '.sha256'
+  if (Test-Path -LiteralPath $sumFile) {
+    $expected = @((Get-Content -LiteralPath $sumFile -Raw) -split '\s+' | Where-Object { $_ -match '^[0-9a-fA-F]{64}$' } | Select-Object -First 1)
+    if ($expected.Count -eq 0 -or $actual -ne ([string]$expected[0]).ToLowerInvariant()) {
+      Add-Row '해시 검증' $false "SHA256 불일치 (기대: $(if($expected.Count){$expected[0]}else{'없음'}))"
+      Write-VerifyReport -Tag $pick.Tag -Summary '문제 발견' -Note ''
+      exit 1
+    }
+    Add-Row '해시 검증' $true 'SHA256 일치 (.sha256 대조)'
+  } else {
+    Add-Row '해시 검증' $true ('SHA256 계산: ' + $actual.Substring(0, 16) + ' (대조 파일 없음)')
+  }
+} else {
 # --- 1. RC 릴리스 찾기 (태그 vX.Y.Z-rcN 만) ---
 $rels = @()
 try {
@@ -130,22 +174,25 @@ if (-not $zipUrl -or -not $hashUrl) {
   exit 1
 }
 Add-Row '배포 자산' $true 'ZIP + .sha256 확인'
+}
 
 $tmp = Join-Path $env:TEMP ('AutoMaintenance_PreVerify_' + $pick.Tag + '_' + (Get-Date -Format yyyyMMdd_HHmmss))
 try {
   New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-  $zipPath = Join-Path $tmp 'rc.zip'
-  Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180 | Out-Null
-  $hashPath = Join-Path $tmp 'rc.sha256'
-  Invoke-WebRequest -Uri $hashUrl -OutFile $hashPath -UseBasicParsing -TimeoutSec 60 | Out-Null
-  $expected = @((Get-Content -LiteralPath $hashPath -Raw) -split '\s+' | Where-Object { $_ -match '^[0-9a-fA-F]{64}$' } | Select-Object -First 1)
-  $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-  if ($expected.Count -eq 0 -or $actual -ne ([string]$expected[0]).ToLowerInvariant()) {
-    Add-Row '해시 검증' $false "SHA256 불일치 (기대: $(if($expected.Count){$expected[0]}else{'없음'}))"
-    Write-VerifyReport -Tag $pick.Tag -Summary '문제 발견' -Note ''
-    exit 1
+  if (-not $zipPath) {
+    $zipPath = Join-Path $tmp 'rc.zip'
+    Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180 | Out-Null
+    $hashPath = Join-Path $tmp 'rc.sha256'
+    Invoke-WebRequest -Uri $hashUrl -OutFile $hashPath -UseBasicParsing -TimeoutSec 60 | Out-Null
+    $expected = @((Get-Content -LiteralPath $hashPath -Raw) -split '\s+' | Where-Object { $_ -match '^[0-9a-fA-F]{64}$' } | Select-Object -First 1)
+    $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($expected.Count -eq 0 -or $actual -ne ([string]$expected[0]).ToLowerInvariant()) {
+      Add-Row '해시 검증' $false "SHA256 불일치 (기대: $(if($expected.Count){$expected[0]}else{'없음'}))"
+      Write-VerifyReport -Tag $pick.Tag -Summary '문제 발견' -Note ''
+      exit 1
+    }
+    Add-Row '해시 검증' $true 'SHA256 일치'
   }
-  Add-Row '해시 검증' $true 'SHA256 일치'
 
   # --- 3. Zip Slip 방어 후 canary 폴더에 펼치기 ---
   Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -202,6 +249,7 @@ try {
   $vline = if (Test-Path -LiteralPath $vf) { ([string](Get-Content -LiteralPath $vf -Raw -Encoding UTF8)).Trim().Split("`n")[0].Trim() } else { '' }
   $tagVerRaw = if ($pick.PSObject.Properties['VerRaw']) { [string]$pick.VerRaw } else { [string]$pick.Ver }
   Add-Row 'VERSION 일치' ($vline -eq $tagVerRaw) "VERSION=$vline / 태그=$tagVerRaw"
+  if ([string]::IsNullOrWhiteSpace([string]$pick.Ver) -and $vline) { $pick.Ver = $vline }
 
   $scripts = @(Get-ChildItem -LiteralPath $canary -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.ps1','.psm1' })
   $parseBad = @()

@@ -1,0 +1,12 @@
+{
+  "updated": "2026-12-05",
+  "note": "모든 슬롯은 미리 빌드해 두고, 배포 전 주에 검증만 한다. 토요일 00:00 에 stable 또는 RC 를 공개한다.",
+  "slots": [
+    { "slot": "W1", "version": "1.18.1", "date": "20261128", "status": "배포됨" },
+    { "slot": "W2", "version": "1.19.0", "date": "20261205", "status": "배포됨" },
+    { "slot": "W3", "version": "1.20.0", "date": "20261212", "status": "planned" },
+    { "slot": "W4", "version": "1.21.0", "date": "20261219", "status": "planned" },
+    { "slot": "W5", "version": "1.22.0", "date": "20261226", "status": "planned" },
+    { "slot": "W6", "version": "1.23.0", "date": "20270102", "status": "planned" }
+  ]
+}

@@ -17,6 +17,13 @@
   + `OpenCode-Maintenance-PreVerify`(매일 23:30, 금요일 실행이 본배포 직전 검증).
   `install.ps1`은 점검 작업(매일 04:00)만 재등록하므로 업데이트·미리검증 작업은
   버전 설치에 영향 없음.
+- **버전은 미리 전부 빌드해 둔다** (2026-12-05 사용자 지정). 검증은 배포 전 주에만 하고,
+  토 00:00 에는 stable 또는 RC 중 하나를 올린다.
+  · 빌드: `Release-Slot.ps1 -Build -Version X.Y.Z -Date YYYYMMDD [-Channel rc -Rc N]`
+    → `dist\prebuilt\` 에 ZIP·`.sha256`·매니페스트. `-Plan` 으로 상태 확인.
+  · 검증: `PreVerify.ps1 -LocalZip <사전 빌드 ZIP>` (RC 선공개 불필요).
+  · 공개: `Release-Slot.ps1 -Publish -Version X.Y.Z [-Channel rc -Rc N] -NotesFile <경로>`
+    (기존 태그·릴리스는 덮어쓰지 않고 중단).
 
 ## 수정 후 순서
 
