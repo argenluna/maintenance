@@ -1,4 +1,4 @@
-﻿﻿# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 # ============================================================
 #  Auto Maintenance - 미리검증(Pre-Verify) [로컬 운영 스크립트 / ZIP 미포함]
 #  - GitHub 의 미리검증 릴리스(tag vX.Y.Z-rcN, prerelease)를 내려받아
@@ -229,6 +229,9 @@ try {
     foreach ($case in @(
         @{ Name='SelfTestExplain'; Flag='-SelfTestExplain'; Need='SelfTestExplain:'; Fail='fail=0' },
         @{ Name='SelfTestUpdateFail'; Flag='-SelfTestUpdateFail'; Need='SelfTestUpdateFail:'; Fail='fail=0' },
+        @{ Name='SelfTestUpdateGroup'; Flag='-SelfTestUpdateGroup'; Need='SelfTestUpdateGroup:'; Fail='fail=0' },
+        @{ Name='SelfTestRecycle'; Flag='-SelfTestRecycle'; Need='SelfTestRecycle:'; Fail='fail=0' },
+        @{ Name='SelfTestDeleteReview'; Flag='-SelfTestDeleteReview'; Need='SelfTestDeleteReview:'; Fail='fail=0' },
         @{ Name='SelfTestDrivers'; Flag='-SelfTestDrivers'; Need='SelfTestDrivers:'; Fail='fail=0' }
       )) {
       $o = ''

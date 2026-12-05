@@ -40,6 +40,8 @@ param(
   [switch]$SelfTestExplain,
   # v1.15.0: 업데이트 오류 코드 해석 함수만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
   [switch]$SelfTestUpdateFail,
+  # v1.19.0: 업데이트 오류 코드 4그룹 분류만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
+  [switch]$SelfTestUpdateGroup,
   # v1.18.0: 휴지통 조용 삭제(개별 확인 창 없음)만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
   [switch]$SelfTestRecycle,
   # v1.18.1: A/Y/N/X 선택 해석과 파일별 번호 선택을 가상 데이터로 검증하고 종료.
@@ -373,6 +375,164 @@ function Get-UpdateErrorCodeMeaning {
   return ''
 }
 
+# W2 #11: 업데이트 오류 코드를 4개 그룹으로 분류한다 (읽기 전용 판정).
+#   코드 목록은 Microsoft 공식 "fix Windows update errors" 계열 문서의 분류를 따른다.
+#   알 수 없는 코드는 '기타/미분류' 로 두고 원인을 단정하지 않는다.
+function Get-UpdateErrorGroup {
+  param([AllowNull()][string]$Code)
+  if ([string]::IsNullOrWhiteSpace($Code)) { return '' }
+  $norm = ([string]$Code).Trim().ToLowerInvariant()
+  if ($norm -notmatch '^0x' -and $norm -match '^[0-9a-f]{8}$') { $norm = '0x' + $norm }
+  $netCodes = @('0x800f0906', '0x8024402c', '0x8024401c', '0x80244022', '0x80248007', '0x80072ee2', '0x80072efd', '0x80072f8f', '0x80072f06', '0x80d02002')
+  $fileCodes = @('0x80070002', '0x80070003', '0x8007000d', '0x8007000e', '0x80070070', '0x80070570', '0x80070490', '0x800f0922')
+  $compCodes = @('0x800f081f', '0x800f0831', '0x800f0982', '0x800f0984', '0x800f0986', '0x80073712', '0x800736cc', '0x800f0907')
+  $authCodes = @('0x80070005', '0xc0000022', '0x800b0100', '0x800b0101', '0x8024002e', '0x80070643', '0x80070422')
+  if ($norm -in $compCodes) { return '구성 요소/시스템 파일' }
+  if ($norm -in $fileCodes) { return '파일/저장공간' }
+  if ($norm -in $netCodes) { return '네트워크/서버' }
+  if ($norm -in $authCodes) { return '권한/정책/서비스' }
+  return '기타/미분류'
+}
+
+# W2 #11: 구성 요소 저장소 확인 안내 (DISM/SFC 는 자동 실행하지 않는다 — 매번 별도 승인).
+#   "A(언제나)" 삭제/복구 설정과 무관하게 DISM·SFC 는 사용자가 직접 실행한다.
+function Get-ComponentCheckGuidanceLines {
+  $out = @()
+  $out += L '  [구성 요소 확인 안내] 업데이트 오류 그룹에 "구성 요소/시스템 파일" 이 포함되어 있습니다.' '  [Component check] The update error group includes component/system files.'
+  $out += L '    · 읽기 전용 확인: 관리자 PowerShell → DISM /Online /Cleanup-Image /ScanHealth (1~3분)' '    - Read-only check: admin PowerShell -> DISM /Online /Cleanup-Image /ScanHealth (1-3 min)'
+  $out += L '    · 손상이 확인되면 DISM /Online /Cleanup-Image /RestoreHealth → sfc /scannow 순서로 직접 실행' '    - If corruption is found, run DISM /Online /Cleanup-Image /RestoreHealth then sfc /scannow yourself'
+  $out += L '    · 이 키트는 DISM·SFC 복구 명령을 자동 실행하지 않습니다(A/Y/N 승인 예외). SFC 검사는 30일 주기로 별도 수행됩니다.' '    - The kit never runs DISM/SFC repairs automatically (exception to A/Y/N). SFC runs separately every 30 days.'
+  return $out
+}
+
+# W2 #12: 업데이트 후 추가 점검 목록 (고정 검증 목록 — 실시간 긁기 금지).
+#   특정 KB·날짜를 단정하지 않고, 확인 항목과 확인 경로만 제공한다.
+function Get-KnownUpdateIssueLines {
+  $out = @()
+  $out += L '--- 추가 점검: 업데이트 후 자주 확인되는 항목 (고정 검증 목록) ---' '--- Extra checks: common post-update items (fixed verification list) ---'
+  $out += L '  이 목록은 실시간 조회가 아닙니다. 날짜별 공식 발표는 Microsoft 릴리스 상태 페이지에서 확인하세요.' '  This is not a live feed. Check the Microsoft release health page for date-specific announcements.'
+  $out += L '  · 프린터/스캐너가 안 되면: Print Spooler 상태 → 프린터 제거 후 제조사 드라이버로 재설치' '  - Printer/scanner fails: check Print Spooler, then reinstall with the vendor driver'
+  $out += L '  · 블루투스/Wi-Fi가 끊기면: 장치 관리자에서 드라이버 롤백 또는 제조사 최신 드라이버 설치' '  - Bluetooth/Wi-Fi drops: roll back the driver in Device Manager or install the vendor driver'
+  $out += L '  · 부팅이 느리거나 앱이 충돌하면: 설정 > Windows Update > 업데이트 기록에서 최근 KB 확인' '  - Slow boot or app crashes: check recent KBs in Settings > Windows Update > Update history'
+  $out += L '  · 저장 공간이 부족하면: 설정 > 시스템 > 저장소 > 임시 파일에서 이전 업데이트 정리' '  - Low disk space: clean previous updates in Settings > System > Storage > Temporary files'
+  $out += L '  · Office/업무 앱 오류: Office 업데이트 실행 후 앱 복구(제어판 > 프로그램 > 복구)' '  - Office/business app errors: update Office, then repair the app (Control Panel > Programs > Repair)'
+  $out += L '  · 네트워크 공유/VPN 오류: 어댑터 드라이버와 VPN 클라이언트를 최신 버전으로 업데이트' '  - Network share/VPN errors: update the adapter driver and VPN client'
+  return $out
+}
+
+# W2 #9: 업데이트 상태 요약 (빌드/UBR + 최신 KB + Windows 설치일 + Office 지원 종료 안내).
+#   모두 읽기 전용이며, 값을 읽지 못하면 "직접 확인 경로"를 표시한다.
+function Get-UpdateStatusSummaryLines {
+  $out = @()
+  $osName = 'Windows'
+  $display = ''
+  $build = ''
+  $ubr = 0
+  try {
+    $cv = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    if ($cv.ProductName) { $osName = [string]$cv.ProductName }
+    if ($cv.DisplayVersion) { $display = [string]$cv.DisplayVersion }
+    if ($cv.CurrentBuild) { $build = [string]$cv.CurrentBuild }
+    try { if ($null -ne $cv.UBR) { $ubr = [int]$cv.UBR } } catch { }
+  } catch { }
+  $buildText = if ($build) { if ($ubr -gt 0) { "빌드 $build.$ubr" } else { "빌드 $build" } } else { '빌드 확인 불가' }
+  $verText = if ($display) { "$osName $display" } else { $osName }
+  $out += "UPDATESTATUS: INFO - $verText ($buildText)"
+
+  try {
+    $lastKb = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } |
+      Sort-Object InstalledOn -Descending | Select-Object -First 1
+    if ($lastKb -and $lastKb.InstalledOn) {
+      $out += ("UPDATESTATUS: INFO - 최신 설치 KB: {0} ({1:yyyy-MM-dd})" -f $lastKb.HotFixID, $lastKb.InstalledOn)
+    } else {
+      $out += 'UPDATESTATUS: INFO - 최신 설치 KB를 읽지 못했습니다 (설정 > Windows Update > 업데이트 기록에서 확인)'
+    }
+  } catch {
+    $out += 'UPDATESTATUS: INFO - 최신 설치 KB를 읽지 못했습니다 (설정 > Windows Update > 업데이트 기록에서 확인)'
+  }
+
+  try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    if ($os.InstallDate) {
+      $out += ("UPDATESTATUS: INFO - Windows 설치일: {0:yyyy-MM-dd}" -f $os.InstallDate)
+    }
+  } catch { }
+
+  # Office 2016/2019 는 2025-10-14 지원 종료 (보안 업데이트 없음).
+  try {
+    $officeIds = @()
+    $ctr = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue
+    if ($ctr -and $ctr.ProductReleaseIds) { $officeIds = @(([string]$ctr.ProductReleaseIds) -split ',') }
+    $oldOffice = @($officeIds | Where-Object { $_ -match '(?i)^(ProPlus2019|Standard2019|Professional2019|HomeBusiness2019|HomeStudent2019|ProPlus2016|Standard2016|Professional2016|HomeBusiness2016|HomeStudent2016|Personal2016)' })
+    if ($oldOffice.Count -gt 0) {
+      $out += ("UPDATESTATUS: WARN - Office 2016/2019 지원 종료(2025-10-14): {0} — 보안 업데이트가 없습니다. Office 2021/365 로 이동 권장" -f (($oldOffice | Select-Object -First 3) -join ', '))
+    } elseif ($officeIds.Count -gt 0) {
+      $out += 'UPDATESTATUS: PASS - Office 지원 종료 대상 아님'
+    }
+  } catch { }
+  return $out
+}
+
+# W2 #10: 재부팅 보류 안내 (자동 재시작은 하지 않는다 — 안전).
+#   유휴/사용 중을 구분해 "저장 후 재시작" 안내만 하고, 재시작 여부는 사용자가 결정한다.
+function Get-RebootGuidanceLines {
+  param([string]$Reasons = '', [int]$IdleSeconds = 0)
+  $out = @()
+  $idleMin = [int]([math]::Floor($IdleSeconds / 60))
+  if ($IdleSeconds -ge 3600) {
+    $out += L ("  재부팅 안내(유휴 {0}분): 열린 작업을 저장한 뒤 시작 > 전원 > 다시 시작을 누르면 업데이트가 마무리됩니다." -f $idleMin) ("  Reboot guidance (idle {0} min): save your work, then Start > Power > Restart to finish the update." -f $idleMin)
+  } else {
+    $out += L ("  재부팅 안내(사용 중, 유휴 {0}분): 지금 재시작하면 열린 작업이 닫힐 수 있습니다. 저장 후 직접 재시작하세요." -f $idleMin) ("  Reboot guidance (in use, idle {0} min): restarting now may close your work. Save first, then restart yourself." -f $idleMin)
+  }
+  if ($Reasons) { $out += L ("  보류 사유: {0}" -f $Reasons) ("  Pending reasons: {0}" -f $Reasons) }
+  $out += L '  키트는 자동으로 재시작하지 않습니다. 재시작 후 다음 점검이 남은 업데이트를 확인합니다.' '  The kit never restarts automatically. After the restart, the next run checks remaining updates.'
+  return $out
+}
+
+# W2 #14: 복원 지점 상태 + 자동 소실 경고 (읽기 전용. 생성/삭제는 SysFix 가 따로 처리).
+function Get-RestorePointReport {
+  $out = @()
+  $points = @()
+  try { $points = @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object CreationTime -Descending) } catch { $points = @() }
+  if ($points.Count -eq 0) {
+    $out += 'RESTOREPOINT: WARN - 복원 지점을 읽지 못했거나 없습니다 (시스템 보호 꺼짐 가능)'
+  } else {
+    $ageDays = -1
+    $lastText = ''
+    try {
+      $ctStr = [string]$points[0].CreationTime
+      if ($ctStr.Length -ge 14) {
+        $ct = [datetime]::ParseExact($ctStr.Substring(0, 14), 'yyyyMMddHHmmss', $null)
+        $ageDays = [int]((Get-Date).ToUniversalTime() - $ct).TotalDays
+        $lastText = $ct.ToString('yyyy-MM-dd HH:mm')
+      }
+    } catch { }
+    if ($lastText) {
+      $out += ("RESTOREPOINT: INFO - 복원 지점 {0}개, 마지막 {1} ({2}일 전)" -f $points.Count, $lastText, $ageDays)
+    } else {
+      $out += ("RESTOREPOINT: INFO - 복원 지점 {0}개 (마지막 시각 해석 실패)" -f $points.Count)
+    }
+    if ($ageDays -gt 30) {
+      $out += ("RESTOREPOINT: WARN - 마지막 복원 지점이 {0}일 전입니다 (자동 삭제되었을 수 있음)" -f $ageDays)
+    }
+  }
+  # 섀도 복사 저장소가 작으면 오래된 복원 지점이 자동 삭제된다.
+  try {
+    $shadow = @(Get-CimInstance -ClassName Win32_ShadowStorage -ErrorAction SilentlyContinue)
+    foreach ($ss in $shadow) {
+      if ($null -eq $ss.MaxSpace) { continue }
+      $maxGB = [math]::Round($ss.MaxSpace / 1GB, 1)
+      $usedGB = [math]::Round($ss.UsedSpace / 1GB, 1)
+      if ($maxGB -lt 10) {
+        $out += ("RESTOREPOINT: WARN - 섀도 저장소 최대 {0}GB (사용 {1}GB) — 공간이 차면 오래된 복원 지점이 자동 삭제됩니다" -f $maxGB, $usedGB)
+      } else {
+        $out += ("RESTOREPOINT: PASS - 섀도 저장소 최대 {0}GB (사용 {1}GB)" -f $maxGB, $usedGB)
+      }
+    }
+  } catch { }
+  return $out
+}
+
 # W1 #1: 0xC000000D 는 "잘못된 파라미터"라는 범용 NTSTATUS 다. 코드 단독으로 원인을 단정하지 않는다.
 #   UPDATEFAIL 블록에서 이 코드가 보이면 아래 진단 안내를 출력한다(읽기 전용 / 복구 명령 실행 없음).
 #   동반 이벤트(41/1001/7000)의 실제 ID, 최근 KB 는 "읽을 수 있으면 실제 값"을,
@@ -506,6 +666,32 @@ if ($SelfTestUpdateFail) {
   }
   Write-Output "SelfTestUpdateFail: fail=$ufFail"
   if ($ufFail -gt 0) { exit 1 }
+  exit 0
+}
+
+if ($SelfTestUpdateGroup) {
+  $ugCases = @(
+    @{ Code='0x800F081F'; Need='구성 요소' },
+    @{ Code='0x80070002'; Need='파일' },
+    @{ Code='0x8024402c'; Need='네트워크' },
+    @{ Code='0x80070005'; Need='권한' },
+    @{ Code='0xdeadbeef'; Need='기타' },
+    @{ Code='80073712';   Need='구성 요소' },
+    @{ Code=$null;        Need='__EMPTY__' }
+  )
+  $ugFail = 0
+  foreach ($c in $ugCases) {
+    $got = Get-UpdateErrorGroup -Code $c.Code
+    if ($c.Need -eq '__EMPTY__') {
+      if ([string]::IsNullOrEmpty($got)) { Write-Output "OK: $($c.Code) -> (빈 값)" }
+      else { Write-Output "FAIL: $($c.Code) -> $got"; $ugFail++ }
+    } else {
+      if ($got -match $c.Need) { Write-Output "OK: $($c.Code) -> $got" }
+      else { Write-Output "FAIL: $($c.Code) -> $got"; $ugFail++ }
+    }
+  }
+  Write-Output "SelfTestUpdateGroup: fail=$ugFail"
+  if ($ugFail -gt 0) { exit 1 }
   exit 0
 }
 
@@ -5635,8 +5821,23 @@ try {
   if ($pendingRebootInfo.Pending) {
     Write-LogEntry ("Updates: WARN - 재부팅 대기 중 (보류 중인 업데이트/파일 교체 있음: {0})" -f $pendingRebootInfo.Reasons)
     $recommendations += "[Updates] 재부팅 대기 상태($($pendingRebootInfo.Reasons)) — 재부팅 후 업데이트가 마무리됨"
+    # W2 #10: 유휴/사용 중을 구분해 "저장 후 재시작" 안내만 남긴다(자동 재시작 없음).
+    try {
+      $idleSec = Get-IdleTimeSeconds
+      foreach ($rl in @(Get-RebootGuidanceLines -Reasons $pendingRebootInfo.Reasons -IdleSeconds $idleSec)) {
+        Write-Host $rl
+        try { Add-Content -Path $logPath -Value $rl -Encoding UTF8 } catch { }
+      }
+    } catch { }
   } else {
     Write-LogEntry 'Updates: PASS - 재부팅 대기 없음'
+  }
+
+  # W2 #9: 업데이트 상태 요약 (빌드/UBR + 최신 KB + 설치일 + Office 지원 종료 안내, 모두 읽기 전용).
+  try {
+    foreach ($sl in @(Get-UpdateStatusSummaryLines)) { Write-LogEntry $sl }
+  } catch {
+    Write-LogEntry "UPDATESTATUS: SKIP - 상태 요약 생성 실패: $($_.Exception.Message)"
   }
 
   # v1.15.0: 업데이트 실패 이력 + 오류 코드 해석 (읽기 전용 / 보고만)
@@ -5660,15 +5861,21 @@ try {
       }
       $ufUniq = @($ufCodes | Where-Object { $_ } | Select-Object -Unique)
       $ufDecoded = @()
+      $ufGroups = @()
       foreach ($uc in $ufUniq) {
         $umeaning = Get-UpdateErrorCodeMeaning -Code $uc
-        if ($umeaning) { $ufDecoded += ("{0} = {1}" -f $uc, $umeaning) }
-        else { $ufDecoded += ("{0} = (해석 없음)" -f $uc) }
+        $ugroup = Get-UpdateErrorGroup -Code $uc
+        if ($ugroup -and $ugroup -ne '기타/미분류') { $ufGroups += $ugroup }
+        $umeaningText = if ($umeaning) { $umeaning } else { '(해석 없음)' }
+        if ($ugroup) { $ufDecoded += ("{0} = {1} [{2}]" -f $uc, $umeaningText, $ugroup) }
+        else { $ufDecoded += ("{0} = {1}" -f $uc, $umeaningText) }
       }
+      $ufGroups = @($ufGroups | Select-Object -Unique)
       $ufLast = $ufEvents[0].TimeCreated.ToString('yyyy-MM-dd')
       $ufSummary = if ($ufDecoded.Count -gt 0) { (@($ufDecoded | Select-Object -First 3) -join ' / ') } else { '코드 정보 없음' }
       Write-LogEntry ("UPDATEFAIL: WARN - 최근 30일 업데이트 실패 {0}건 (마지막 {1}): {2}" -f $ufEvents.Count, $ufLast, $ufSummary)
       $recommendations += ("[UpdateFail] 업데이트 실패 {0}건 — 설정 > Windows Update > 업데이트 기록에서 확인" -f $ufEvents.Count)
+      if ($ufGroups.Count -gt 0) { $recommendations += ("  - 원인 그룹: {0}" -f ($ufGroups -join ', ')) }
       foreach ($ud in @($ufDecoded | Select-Object -First 3)) { $recommendations += "  - $ud" }
 
       # W1 #1: 0xC000000D 는 범용 NTSTATUS 다. WU 이벤트 코드로 보이거나 System 로그(41/1001/7000)에
@@ -5687,6 +5894,13 @@ try {
           try { Add-Content -Path $logPath -Value $cl -Encoding UTF8 } catch { }
         }
       }
+      # W2 #11: 오류 그룹에 "구성 요소/시스템 파일" 이 있으면 DISM/SFC 확인 경로만 안내한다(자동 실행 없음).
+      if (@($ufGroups | Where-Object { $_ -eq '구성 요소/시스템 파일' }).Count -gt 0) {
+        foreach ($gl in @(Get-ComponentCheckGuidanceLines)) {
+          Write-Host $gl
+          try { Add-Content -Path $logPath -Value $gl -Encoding UTF8 } catch { }
+        }
+      }
     }
   } catch {
     Write-LogEntry "UPDATEFAIL: SKIP - 실패 이력 확인 불가: $($_.Exception.Message)"
@@ -5703,6 +5917,23 @@ try {
     }
   } catch {
     Write-LogEntry "UpdatePipeline: SKIP - 3단 요약 생성 실패: $($_.Exception.Message)"
+  }
+
+  # W2 #12: 업데이트 후 추가 점검 목록 (고정 검증 목록, 실시간 긁기 없음).
+  try {
+    foreach ($kl in @(Get-KnownUpdateIssueLines)) {
+      Write-Host $kl
+      try { Add-Content -Path $logPath -Value $kl -Encoding UTF8 } catch { }
+    }
+  } catch {
+    Write-LogEntry "KNOWNISSUE: SKIP - 추가 점검 목록 생성 실패: $($_.Exception.Message)"
+  }
+
+  # W2 #14: 복원 지점 상태 + 자동 소실 경고 (읽기 전용 — 생성/삭제는 SysFix 담당).
+  try {
+    foreach ($rpl in @(Get-RestorePointReport)) { Write-LogEntry $rpl }
+  } catch {
+    Write-LogEntry "RESTOREPOINT: SKIP - 복원 지점 상태 확인 실패: $($_.Exception.Message)"
   }
 } catch {
   Write-LogEntry "Updates: SKIP - 확인 실패: $($_.Exception.Message)"

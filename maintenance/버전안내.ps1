@@ -35,7 +35,7 @@ function Get-CurrentVersion {
 
 # --- 예약 슬롯 (UPDATE_SCHEDULE.md 의 W1~W4 / M1 행) ---
 # 버전 규칙: 오류·문구=PATCH, 기능·동작=MINOR, 구조=MAJOR.
-# 현재 1.18.1(W1 구현 + 긴급 수정) → 예약 W2는 1.19.0, 이후 W3~W8은 1.20.0~1.25.0으로 MINOR씩 밀어 표시한다.
+# 현재 1.19.0(W2 구현) → 이후 W3~W8은 1.20.0~1.25.0으로 MINOR씩 밀어 표시한다.
 function Get-ScheduleRows {
   $p = Join-Path $root 'UPDATE_SCHEDULE.md'
   $rows = New-Object System.Collections.ArrayList
