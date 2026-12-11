@@ -10,6 +10,55 @@
 
 ---
 
+## 2026-12-11 (9차) — quick f0 샘플링이 무음 인트로/아웃트로에 걸려 유성 0% 오판
+
+- **증상**: 스토커 1레인 재생성 후 `rvc_worst_fidelity 0.139`, verdict warn. pitch `voiced_cover 0.0`,
+  `n=1380`, `semitone_med 99` — "음정 판정 불가(유성 커버리지 0%)".
+- **원인**: `_f0(quick=True)`가 파일 전체 길이를 균등 2샘플(4초×2)했고, 스토커(282.6초)는
+  0~4초·278~282초가 RMS 0.0000(완전 무음)이라 두 샘플이 모두 무음에 걸렸다. 검증기 버그(오탐).
+- **실측**: 같은 원본/변환에 직접 pyin 비교 → 20~50s corr 0.991, 60~90s 0.989, 120~150s 0.998,
+  200~230s 0.977, 반음 중앙 10cent. 변환 자체는 정상.
+- **수정**: `rvc_verify._f0`가 50ms 프레임 RMS(피크 대비 2%, 최소 1e-5)로 앞/뒤 무음을 잘라낸 뒤
+  quick 4창(4s)을 균등 샘플링. 임계·점수식·METHODOLOGY_VERSION은 변경하지 않음(샘플링 버그 수정).
+- **재검증(before→after)**: 스토커 warn/0.139 → **pass/0.129**. 소녀 0.939(warn) → 0.939(warn),
+  산골소년 1.0(warn) → 1.0(warn) — 기존 점수 유지, 회귀 없음(둘 다 artifacts 축 경고).
+- **사례 등록**: `case_library.py` C1(false_alarm, 스토커 voice_0).
+
+---
+
+## 2026-12-07 (8차) — `f0_method=crepe` 지속 고음 옥타브 붕괴(실측), rmvpe 로 회복
+
+- **증상**: "금요일에 만나요" merge3 중간 고음 구간이 깨진다. 클립·고역 폭주 아님(클립 0,
+  고f0 harshness 0.209 vs 원곡 0.199, flatness 낮음) → 피치 궤적 의심.
+- **원인**: `f0_method=crepe` 가 지속 고음에서 한 옥타브 아래로 붕괴. 154.44~155.90초
+  (원곡 f0 443~474Hz) 유성 105프레임 중 **80프레임**이 중앙 244Hz(옥타브 다운), 104~106초
+  (원곡 563/165Hz)도 318/226Hz 로 붕괴. 같은 소스 세그먼트를 rmvpe 로 변환하면 494Hz(원곡 469) 추종.
+- **판정 지표(전역 임계 변경 없이 세그먼트 진단용)**: 옥타브 붕괴 프레임에서
+  `E(f0) − E(f0/2)` dB. merge3(crepe) **−2.9dB**(깨짐) → merge4(rmvpe) **+1.5dB**(정상 방향).
+  전곡 per-frame 옥타브오류율 crepe 1.5%(붕괴 2.9%) → rmvpe 0.9%(붕괴 2.3%).
+- **처방/함의**: 고음역이 많은 곡은 crepe 대신 `rmvpe` 를 기본 후보로 A/B. 단, f0_method 를 바꾸면
+  그동안 crepe 기준으로 맞춘 스팟 EQ(예: 52초 248Hz +6dB)가 과보정이 될 수 있으므로 **재측정 후 재적용 여부 결정**.
+  52초 f0−2f0: 원곡 −11.7 / rmvpe −10.9 / 스팟재적용 −8.0dB → 스팟 미적용이 원곡에 가깝다.
+- **재현**: `bus` 레벨 산출물 `_friday_merge_20261206/BUS_MERGED4.wav`, 최종 `S0F_merge4_M.mp3`.
+  이 사례는 전역 `TH`/방법론 버전을 바꾸지 않는다(곡·구간 한정 진단).
+
+---
+
+## 2026-12-01 (7차) — 청크 경계 스텝(22.0s) · 무음 바닥 · 전역 `TH` 무변이 · `gate_drop_guard` 연계
+
+- **버그 1 (23만배 오탐)**: `rvc_verify.py::_chunk_boundary_discontinuity()`의 기본 `chunk_s`가 `23.0`이었고
+  (실제 `rvc_convert.py` 스텝은 `23 - 1 = 22.0s`), 무음 구간에서 `local=1e-9`가 돼 `Baby Baby voice_3`에서
+  **234,484.7배** 폭주가 발생했다. `chunk_s=22.0` + `local = max(local_med, rms*0.01, 1e-5)`로 수정 →
+  실측 **9.25배(excess 7.47)**로 정상화, `golden_set` `artifact_chunk_break` 108.6>8.0 PASS 유지.
+- **버그 2 (`fidelity_scores` 음수 감쇠)**: `pitch_accuracy`의 `(th["f0_corr_floor"] - pitch["corr"]) * 2`에
+  `max(0.0, ...)`가 없어 상관이 높을 때 `voiced_cover` 패널티를 상쇄하던 문제 수정 (`note_verify.py` 포함 `pyin fmin` 경고도 해소).
+- **버그 3 (전역 `TH` 오염)**: `analyze()`가 모듈 `global TH`를 덮어쓰던 것을 지역 사본 `th`로 격리.
+- **체인 연계 보강**: `auto_chain.py`가 `rvc_warn_lanes` / `rvc_worst_fidelity`를 리포트에 집계하고,
+  레인 단계 `gate_drop_guard.scan_work(work)`를 자동 실행해 2.2단계로 기록.
+- 검증: `test_all.py` **9/9 PASS**, `case_library` F1=1.0 FP=0 FN=0 회귀=0.
+
+---
+
 ## 2026-11-27 (6차) — timbre_standard 가짜 `max_dev=8.39` (0Hz 폴백 오탐)
 
 - `test_all.py` 7/8은 `_tara_out2` 정리 삭제로 기준 wav 누락. 남은 후보 conv 3개가 **모두** `warn max_dev=8.39` → 뱅크 b5 의심.

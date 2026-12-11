@@ -1,0 +1,141 @@
+{
+  "schema_version": "1.0",
+  "created": "2026-11-24T19:34:26.983670",
+  "cases": [
+    {
+      "case_id": "A1",
+      "song": "T-ara 미쳤어 / lead_0",
+      "original": "_tara_out2/lead_0.wav",
+      "converted": "_tara_out2/handoff/work_lead_0/conv_M_1100_i030_p33_crepe.wav",
+      "sr": 44100,
+      "region_sec": [
+        186.5,
+        194.4
+      ],
+      "symptom": "win3에서 반음 오차 11.7 (옥타브 에러로 오진)",
+      "root_cause": "pyin이 배음을 기본 주파수로 오검출 — 방법론 결함(임계/클램프 문제)",
+      "axis": "pitch_accuracy",
+      "label": "false_alarm",
+      "note": "v2에서 ±7반음 클램프로 수정됨. 재채점 시 미탐이면 정상.",
+      "created": "2026-11-24T19:34:50.859133",
+      "versions": {
+        "v2_lag_corrected": {
+          "rescored_at": "2026-11-24T19:35:35.506324",
+          "verdict": "warn",
+          "scores": {
+            "pitch_accuracy": 1.0,
+            "timing_alignment": 0.106,
+            "artifacts": 0.0,
+            "alignment": 0.112,
+            "dynamics": 0.0
+          },
+          "original_fidelity": 1.0
+        },
+        "v3_confidence_gate_chunk_boundary": {
+          "rescored_at": "2026-11-24T19:43:06.812193",
+          "verdict": "warn",
+          "scores": {
+            "pitch_accuracy": 1.0,
+            "timing_alignment": 1.0,
+            "artifacts": 0.0,
+            "alignment": 0.112,
+            "dynamics": 0.0
+          },
+          "original_fidelity": 1.0
+        },
+        "v4_low_confidence_no_penalty": {
+          "rescored_at": "2026-11-24T19:48:15.706339",
+          "verdict": "warn",
+          "scores": {
+            "pitch_accuracy": 0.0,
+            "timing_alignment": 0.0,
+            "artifacts": 0.0,
+            "alignment": 0.112,
+            "dynamics": 0.0
+          },
+          "original_fidelity": 0.112
+        }
+      }
+    },
+    {
+      "case_id": "B1-1",
+      "song": "T-ara 미쳤어 / lead_0",
+      "original": "_tara_out2/lead_0.wav",
+      "converted": "_tara_out2/handoff/work_lead_0/conv_M_1100_i030_p33_crepe.wav",
+      "sr": 44100,
+      "region_sec": null,
+      "symptom": "청크 경계 점프 +8231회 (노래 깨짐으로 오진)",
+      "root_cause": "디리버브된 깨끗한 스텀 vs RVC 고역노이즈를 전역 파형 샘플로 비교 — 청크경계 ±50ms만 봐야 함",
+      "axis": "artifacts",
+      "label": "false_alarm",
+      "note": "미해결 과제. v3에서 청크경계 한정 비교로 수정 예정.",
+      "created": "2026-11-24T19:34:50.859133",
+      "versions": {
+        "v2_lag_corrected": {
+          "rescored_at": "2026-11-24T19:36:08.704331",
+          "verdict": "warn",
+          "scores": {
+            "pitch_accuracy": 0.712,
+            "timing_alignment": 0.0,
+            "artifacts": 1.0,
+            "alignment": 0.013,
+            "dynamics": 0.74
+          },
+          "original_fidelity": 1.0
+        },
+        "v3_confidence_gate_chunk_boundary": {
+          "rescored_at": "2026-11-24T19:43:33.798392",
+          "verdict": "warn",
+          "scores": {
+            "pitch_accuracy": 0.196,
+            "timing_alignment": 0.0,
+            "artifacts": 0.051,
+            "alignment": 0.013,
+            "dynamics": 0.74
+          },
+          "original_fidelity": 0.74
+        },
+        "v4_low_confidence_no_penalty": {
+          "rescored_at": "2026-11-24T19:48:44.633682",
+          "verdict": "warn",
+          "scores": {
+            "pitch_accuracy": 0.0,
+            "timing_alignment": 0.0,
+            "artifacts": 0.051,
+            "alignment": 0.013,
+            "dynamics": 0.74
+          },
+          "original_fidelity": 0.74
+        }
+      }
+    },
+    {
+      "case_id": "C1",
+      "song": "스토커 / voice_0",
+      "original": "I:\\code\\haruharu\\bam\\stalker_ryu\\voice_0.wav",
+      "converted": "I:\\code\\haruharu\\bam\\stalker_ryu\\BUS_handoff\\work_voice_0\\conv_M_auto_i030_p33_crepe.wav",
+      "sr": 44100,
+      "region_sec": null,
+      "symptom": "quick 샘플 2개가 완전 무음 인트로(0~4s)/아웃트로(278~282s)에 걸려 유성 커버리지 0%, 원곡일치도 0.139(warn) 오판",
+      "root_cause": "앞/뒤 무음 미제거 상태로 전체 길이를 균등 2샘플 — 긴 인트로/아웃트로 곡에서 발성 구간을 전혀 못 봄",
+      "axis": "pitch_accuracy",
+      "label": "false_alarm",
+      "note": "2026-12-11 무음 제거 후 4창(4s) 샘플링으로 수정. 직접 f0 상관 0.98~0.998. 재검증 pass/0.129.",
+      "created": "2026-12-11T19:34:55.079215",
+      "versions": {
+        "v4_silence_trim": {
+          "rescored_at": "2026-12-11T19:34:55.079215",
+          "verdict": "pass",
+          "scores": {
+            "pitch_accuracy": 0.008,
+            "timing_alignment": 0.0,
+            "artifacts": 0.078,
+            "alignment": 0.129,
+            "dynamics": 0.0
+          },
+          "original_fidelity": 0.129
+        }
+      }
+    }
+  ]
+}
