@@ -44,6 +44,8 @@ param(
   [switch]$SelfTestUpdateGroup,
   # v1.20.0: W3 판정 함수(종료유형·Wi-Fi 날짜·절전파일·시작해시)만 가상 데이터로 검증하고 종료.
   [switch]$SelfTestW3,
+  # v1.21.0: W4 판정 함수(절전요청 파싱·부팅급변·상시메모리·Verifier)만 가상 데이터로 검증하고 종료.
+  [switch]$SelfTestW4,
   # v1.18.0: 휴지통 조용 삭제(개별 확인 창 없음)만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
   [switch]$SelfTestRecycle,
   # v1.18.1: A/Y/N/X 선택 해석과 파일별 번호 선택을 가상 데이터로 검증하고 종료.
@@ -217,6 +219,9 @@ $script:newbieExplainMap = [ordered]@{
   'SHUTDOWNCAUSE' = [pscustomobject]@{ No=41; Ko='종료·재시작 원인 안내'; En='ShutdownCause (why it restarted)'; HintKo='컴퓨터가 왜 꺼지거나 다시 시작됐는지 종류만 세어 알려줘요. 누가 켰는지 같은 개인정보는 적지 않아요.'; HintEn='Counts shutdown/restart kinds only. Personal details such as who started it are never written.' }
   'WIFIPROFILES'  = [pscustomobject]@{ No=42; Ko='Wi-Fi 기억 목록 정리'; En='WifiProfiles (saved Wi-Fi list)'; HintKo='저장된 Wi-Fi 개수를 세고, 1년 넘게 안 쓴 옛 기록은 지울지 물어봐요. 목록 이름은 결과 파일에 적지 않아요.'; HintEn='Counts saved Wi-Fi profiles and asks before removing ones unused for over a year. Names never reach result files.' }
   'HIBERNATEFILES'= [pscustomobject]@{ No=43; Ko='절전 파일 크기'; En='HibernateFiles (sleep file size)'; HintKo='최대 절전용 파일이 얼마나 큰지 알려줘요. 줄일지는 묻고 나서만 하고, 최대 절전 메뉴가 사라질 수 있어요.'; HintEn='Shows how large the hibernate file is. It asks before shrinking it; the Hibernate menu may disappear.' }
+  'POWERREQUESTS' = [pscustomobject]@{ No=44; Ko='절전 방해 확인'; En='PowerRequests (sleep blockers)'; HintKo='컴퓨터가 자려고 할 때 깨워 두는 프로그램이 있는지 세어 알려줘요. 프로그램은 건드리지 않아요.'; HintEn='Counts programs keeping the PC awake. Programs are never touched.' }
+  'RESIDENTMEM'   = [pscustomobject]@{ No=45; Ko='상시 메모리 사용량'; En='ResidentMem (long-running memory)'; HintKo='며칠씩 계속 켜져 있으면서 메모리를 많이 쓰는 프로그램을 알려줘요. 종료시키지는 않아요.'; HintEn='Notes programs that stay running for days using lots of memory. Nothing is closed.' }
+  'DRIVERVERIFIER'= [pscustomobject]@{ No=46; Ko='드라이버 검증 상태'; En='DriverVerifier (driver checking)'; HintKo='드라이버를 엄격히 검사하는 기능이 켜져 있으면 알려줘요. 느려지거나 멈출 수 있어서 확인이 필요해요.'; HintEn='Reports when strict driver verification is on. It can slow the PC or cause crashes, so check it.' }
   'REBOOT'       = [pscustomobject]@{ No=0;  Ko='재부팅 대기 상태'; En='Pending reboot'; HintKo='파일 교체를 위해 재부팅이 필요하다는 뜻입니다. 재부팅하면 일부 검사 결과가 더 정확해져요.'; HintEn='A reboot is pending to replace files. Results are more accurate after restarting.' }
   'ADMIN'        = [pscustomobject]@{ No=0;  Ko='관리자 권한'; En='Administrator rights'; HintKo='컴퓨터 설정을 바꿀 수 있는 권한이 있는지 확인합니다.'; HintEn='Checks whether the script has rights to change system settings.' }
 }
@@ -676,7 +681,8 @@ function Get-HibernateFilesLines {
   if (-not $drive) { $drive = 'C:' }
   [long]$hb = 0; [long]$pb = 0
   try { $it = Get-Item -LiteralPath (Join-Path $drive 'hiberfil.sys') -Force -ErrorAction SilentlyContinue; if ($it) { $hb = [long]$it.Length } } catch { }
-  try { $it2 = Get-Item -LiteralPath (Join-Path $drive 'pagefile.sys') -Force -ErrorAction SilentlyContinue; if ($it2) { $pb = [long]$it2.Length } } catch { }
+  try { $pfList = @(Get-CimInstance -ClassName Win32_PageFileUsage -ErrorAction SilentlyContinue); if ($pfList.Count -gt 0) { $pb = [long](($pfList | Measure-Object -Property AllocatedBaseSize -Sum).Sum * 1MB) } } catch { }
+  if ($pb -eq 0) { try { $it2 = Get-Item -LiteralPath (Join-Path $drive 'pagefile.sys') -Force -ErrorAction SilentlyContinue; if ($it2) { $pb = [long]$it2.Length } } catch { } }
   $ramGB = 0.0
   try { $csSys = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue; if ($csSys) { $ramGB = [math]::Round($csSys.TotalPhysicalMemory / 1GB, 1) } } catch { }
   $hbGB = [math]::Round($hb / 1GB, 2); $pbGB = [math]::Round($pb / 1GB, 2)
@@ -733,6 +739,176 @@ function Get-AutorunHash {
     $bytes = [Text.Encoding]::UTF8.GetBytes($t)
     return ([BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()).Substring(0, 16)
   } finally { $sha.Dispose() }
+}
+
+# ============================================================
+# v1.21.0 (W4): 절전 방해·상시 메모리·Driver Verifier·부팅 급변 판정
+#   판정(순수)과 수집(IO)을 분리한다. 실행은 대화형 Y 일 때만, 요청 해제·프로세스 종료는 하지 않는다.
+# ============================================================
+
+# W4 #23: powercfg /requests 출력 파싱 (순수 함수). "[PROCESS] C:\...\app.exe" 등에서 이름만 뽑는다.
+function Get-PowerRequestEntries {
+  param([AllowNull()][AllowEmptyString()][string]$Text)
+  $out = @()
+  if ([string]::IsNullOrWhiteSpace($Text)) { return $out }
+  foreach ($line in ([string]$Text -split "`r?`n")) {
+    $m = [regex]::Match($line, '^\s*\[[^\]]+\]\s+(.+?)\s*$')
+    if ($m.Success) {
+      $rest = $m.Groups[1].Value.Trim()
+      $leaf = ($rest -split '\\')[-1].Trim()
+      if ($leaf) { $out += $leaf }
+    }
+  }
+  return $out
+}
+
+# W4 #23: 절전 타임아웃이 꺼져 있으면(0) 방해 목록을 만들지 않는다 (순수 판정).
+function Test-SleepEnabled {
+  param([int]$StandbyTimeoutMin)
+  return ($StandbyTimeoutMin -gt 0)
+}
+
+function Get-PowerRequestLines {
+  $out = @()
+  $txt = ''
+  try { $txt = (& powercfg.exe /requests 2>&1 | Out-String) } catch { }
+  if (-not $txt) {
+    $out += L 'PowerRequests: SKIP - 절전 방해 요청을 읽지 못했습니다' 'PowerRequests: SKIP - Could not read power requests'
+    return $out
+  }
+  $timeoutMin = -1
+  try {
+    $q = (& powercfg.exe /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 2>&1 | Out-String)
+    $mm = [regex]::Match($q, '(?im)^.*(?:AC (?:Power Setting Index|전원 설정 인덱스|Setting Index)).*?(0x[0-9a-fA-F]+)')
+    if ($mm.Success) { $timeoutMin = [Convert]::ToInt32($mm.Groups[1].Value, 16) }
+  } catch { }
+  if ($timeoutMin -eq 0) {
+    $out += L 'PowerRequests: INFO - 절전이 꺼져 있어 방해 요청을 세지 않습니다' 'PowerRequests: INFO - Sleep is off; blockers not counted'
+    return $out
+  }
+  $entries = @(Get-PowerRequestEntries -Text $txt)
+  $names = (@($entries | Sort-Object -Unique) | Select-Object -First 5) -join ', '
+  if ($entries.Count -gt 0) {
+    $out += L ("PowerRequests: INFO - 절전을 방해하는 요청 {0}개 — 요청은 해제하지 않습니다" -f $entries.Count) ("PowerRequests: INFO - {0} request(s) keeping the PC awake - none released" -f $entries.Count)
+    if ($names) { $out += "PowerRequests: INFO - 요청 프로그램(예): $names" }
+  } else {
+    $out += L 'PowerRequests: PASS - 절전을 방해하는 요청이 없습니다' 'PowerRequests: PASS - Nothing is blocking sleep'
+  }
+  return $out
+}
+
+# W4 #24: 상시 메모리 후보 판정 (순수 함수). 90일 이상 본 것은 정상 상주로 보고 제외한다.
+function Test-ResidentCandidate {
+  param([int]$DaysSeen, [double]$PeakMB)
+  return ($DaysSeen -ge 3 -and $DaysSeen -lt 90 -and $PeakMB -ge 512)
+}
+
+function Get-ResidentMemoryLines {
+  $out = @()
+  $procs = @()
+  try { $procs = @(Get-Process -ErrorAction SilentlyContinue) } catch { }
+  if ($procs.Count -eq 0) {
+    $out += L 'ResidentMem: SKIP - 프로세스를 읽지 못했습니다' 'ResidentMem: SKIP - Could not read processes'
+    return $out
+  }
+  $byName = @{}
+  foreach ($pr in $procs) {
+    $nm = [string]$pr.ProcessName
+    if (-not $nm) { continue }
+    $mb = 0.0
+    try { $mb = [math]::Round($pr.WorkingSet64 / 1MB, 0) } catch { }
+    if (-not $byName.ContainsKey($nm)) { $byName[$nm] = 0.0 }
+    $byName[$nm] += $mb
+  }
+  $statePath = Join-Path $scriptRoot 'resident-memory-state.json'
+  $state = Get-JsonState $statePath
+  $today = (Get-Date).ToString('yyyy-MM-dd')
+  $newState = @{}
+  $cands = @()
+  foreach ($nm in $byName.Keys) {
+    $peak = [double]$byName[$nm]
+    $days = 1; $firstSeen = $today
+    if ($state.ContainsKey($nm) -and $state[$nm]) {
+      try {
+        $e = $state[$nm]
+        $firstSeen = [string]$e.first
+        $lastSeen = [string]$e.last
+        $days = [int]$e.days
+        $prevPeak = 0.0; [void][double]::TryParse([string]$e.peakMB, [ref]$prevPeak)
+        if ($prevPeak -gt $peak) { $peak = $prevPeak }
+        if ($lastSeen -ne $today) { $days++ }
+      } catch { }
+    }
+    if ($firstSeen) {
+      try {
+        $age = ((Get-Date) - [datetime]$firstSeen).TotalDays
+        if ($age -gt 180) { $days = 1; $firstSeen = $today }
+      } catch { }
+    }
+    $newState[$nm] = @{ first = $firstSeen; last = $today; days = $days; peakMB = [math]::Round($peak, 0) }
+    if (Test-ResidentCandidate -DaysSeen $days -PeakMB $peak) {
+      $cands += [pscustomobject]@{ Name = $nm; Days = $days; MB = [int][math]::Round($peak, 0) }
+    }
+  }
+  Save-JsonState $statePath $newState
+  $cands = @($cands | Sort-Object MB -Descending)
+  if ($cands.Count -gt 0) {
+    $names = (@($cands | Select-Object -First 5 | ForEach-Object { "{0}({1}일·{2}MB)" -f $_.Name, $_.Days, $_.MB }) -join ', ')
+    $out += L ("ResidentMem: INFO - 상시 메모리 후보 {0}개 (3~89일 관찰·512MB 이상, 90일 이상은 정상 상주로 제외): {1}" -f $cands.Count, $names) ("ResidentMem: INFO - {0} long-running memory candidate(s) (3-89d seen, 512MB+; 90d+ treated as normal): {1}" -f $cands.Count, $names)
+  } else {
+    $out += L 'ResidentMem: INFO - 상시 메모리 후보 없음 (관찰을 누적하는 중)' 'ResidentMem: INFO - No long-running memory candidates yet (still accumulating observations)'
+  }
+  return $out
+}
+
+# W4 #25: Driver Verifier 활성 판정 (순수 함수). 레지스트리 값 존재 여부만 본다.
+function Test-DriverVerifierActive {
+  param($VerifyDrivers, $VerifyDriverLevel)
+  $hasDrivers = $false
+  if ($null -ne $VerifyDrivers) { $hasDrivers = ([string]$VerifyDrivers).Trim().Length -gt 0 }
+  $hasLevel = $false
+  if ($null -ne $VerifyDriverLevel) { $hasLevel = ([string]$VerifyDriverLevel).Trim() -notin @('', '0') }
+  return ($hasDrivers -or $hasLevel)
+}
+
+function Get-DriverVerifierLines {
+  $out = @()
+  $active = $false
+  try {
+    $mmv = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -ErrorAction Stop
+    $active = Test-DriverVerifierActive -VerifyDrivers $mmv.VerifyDrivers -VerifyDriverLevel $mmv.VerifyDriverLevel
+  } catch { }
+  if (-not $active) {
+    $out += L 'DriverVerifier: INFO - 꺼져 있습니다' 'DriverVerifier: INFO - Off'
+    return $out
+  }
+  $out += L 'DriverVerifier: WARN - 켜져 있습니다 — PC가 느려지거나 무작위 오류(BSOD)가 날 수 있습니다. 해제하시려면 재부팅이 필요합니다.' 'DriverVerifier: WARN - It is on - can slow the PC or cause random BSODs. Resetting needs a reboot.'
+  if ($script:canPromptUser) {
+    $ans = ''
+    try { $ans = Read-Host (L 'Driver Verifier를 끄시겠습니까? [Y/N]' 'Turn Driver Verifier off? [Y/N]') } catch { }
+    if ($ans -match '^(y|yes|예|ㅇ|1)$') {
+      $rc = -1
+      try { & verifier.exe /reset 2>&1 | Out-Null; $rc = $LASTEXITCODE } catch { $rc = -1 }
+      if ($rc -eq 0) {
+        $out += L 'DriverVerifier: INFO - 끄기 적용 완료 — 재부팅 후 반영됩니다' 'DriverVerifier: INFO - Turned off - takes effect after reboot'
+      } else {
+        $out += L 'DriverVerifier: WARN - 끄기 실패 — 관리자 권한이 필요합니다 (관리자에서 verifier /reset)' 'DriverVerifier: WARN - Reset failed - admin rights needed (verifier /reset as admin)'
+      }
+    }
+  } else {
+    $out += L 'DriverVerifier: INFO - 무인 실행에서는 끄지 않고 안내만 남깁니다' 'DriverVerifier: INFO - Unattended run: guidance only, not turned off'
+  }
+  return $out
+}
+
+# W4 #26: 부팅 급변 판정 (순수 함수). 최신값(-first)과 중앙값 차이 % — 3회 미만이면 -1.
+function Get-BootShiftPercent {
+  param([AllowNull()][double[]]$MainMs)
+  if ($null -eq $MainMs -or $MainMs.Count -lt 3) { return -1 }
+  $sorted = @($MainMs | Sort-Object)
+  $med = [double]$sorted[[int]($sorted.Count / 2)]
+  if ($med -le 0) { return -1 }
+  return [math]::Round(([math]::Abs([double]$MainMs[0] - $med) / $med) * 100, 0)
 }
 
 # W1 #1: 0xC000000D 는 "잘못된 파라미터"라는 범용 NTSTATUS 다. 코드 단독으로 원인을 단정하지 않는다.
@@ -932,6 +1108,39 @@ if ($SelfTestW3) {
   if (-not (Test-HibernateReducedNeeded -HiberfilBytes 0 -HiberbootEnabled 1)) { Write-Output 'OK: hibernate absent skip' } else { Write-Output 'FAIL: hibernate absent'; $w3Fail++ }
   Write-Output "SelfTestW3: fail=$w3Fail"
   if ($w3Fail -gt 0) { exit 1 }
+  exit 0
+}
+
+if ($SelfTestW4) {
+  $w4Fail = 0
+  $sample = @"
+DISPLAY:
+[PROCESS] \Device\HarddiskVolume4\Windows\System32\csrss.exe
+SYSTEM:
+[PROCESS] \Device\HarddiskVolume4\Apps\player.exe
+[DRIVER] USB Audio
+AWAYMODE:
+EXECUTION:
+[PROCESS] C:\Tools\helper.exe
+PERFBOOST:
+none
+"@
+  $ents = @(Get-PowerRequestEntries -Text $sample)
+  if ($ents.Count -eq 4 -and $ents[0] -eq 'csrss.exe' -and $ents[3] -eq 'helper.exe') { Write-Output "OK: power requests count=$($ents.Count)" } else { Write-Output "FAIL: power requests [$($ents -join ',')]"; $w4Fail++ }
+  if ((Test-SleepEnabled -StandbyTimeoutMin 15)) { Write-Output 'OK: sleep enabled' } else { Write-Output 'FAIL: sleep enabled'; $w4Fail++ }
+  if (-not (Test-SleepEnabled -StandbyTimeoutMin 0)) { Write-Output 'OK: sleep disabled' } else { Write-Output 'FAIL: sleep disabled'; $w4Fail++ }
+  if ((Get-BootShiftPercent -MainMs @([double]20000, [double]10000, [double]11000, [double]10500)) -gt 30) { Write-Output 'OK: boot shift detected' } else { Write-Output 'FAIL: boot shift'; $w4Fail++ }
+  if ((Get-BootShiftPercent -MainMs @([double]10000, [double]10500, [double]11000)) -le 30) { Write-Output 'OK: boot steady' } else { Write-Output 'FAIL: boot steady'; $w4Fail++ }
+  if ((Get-BootShiftPercent -MainMs @([double]10000, [double]11000)) -eq -1) { Write-Output 'OK: boot too few' } else { Write-Output 'FAIL: boot too few'; $w4Fail++ }
+  if ((Test-ResidentCandidate -DaysSeen 10 -PeakMB 600)) { Write-Output 'OK: resident candidate' } else { Write-Output 'FAIL: resident candidate'; $w4Fail++ }
+  if (-not (Test-ResidentCandidate -DaysSeen 95 -PeakMB 600)) { Write-Output 'OK: resident 90d excluded' } else { Write-Output 'FAIL: resident 90d'; $w4Fail++ }
+  if (-not (Test-ResidentCandidate -DaysSeen 10 -PeakMB 100)) { Write-Output 'OK: resident small excluded' } else { Write-Output 'FAIL: resident small'; $w4Fail++ }
+  if ((Test-DriverVerifierActive -VerifyDrivers 'a.sys' -VerifyDriverLevel $null)) { Write-Output 'OK: verifier drivers' } else { Write-Output 'FAIL: verifier drivers'; $w4Fail++ }
+  if ((Test-DriverVerifierActive -VerifyDrivers $null -VerifyDriverLevel 2)) { Write-Output 'OK: verifier level' } else { Write-Output 'FAIL: verifier level'; $w4Fail++ }
+  if (-not (Test-DriverVerifierActive -VerifyDrivers $null -VerifyDriverLevel $null)) { Write-Output 'OK: verifier off' } else { Write-Output 'FAIL: verifier off'; $w4Fail++ }
+  if (-not (Test-DriverVerifierActive -VerifyDrivers '' -VerifyDriverLevel 0)) { Write-Output 'OK: verifier empty off' } else { Write-Output 'FAIL: verifier empty'; $w4Fail++ }
+  Write-Output "SelfTestW4: fail=$w4Fail"
+  if ($w4Fail -gt 0) { exit 1 }
   exit 0
 }
 
@@ -4923,6 +5132,33 @@ try {
   Write-LogEntry "HibernateFiles: SKIP - 절전 파일 확인 실패: $($_.Exception.Message)"
 }
 
+# --- 절전 방해 [#23] ---
+Write-ProgressBar "PowerRequests"
+Write-TestHeader "[PowerRequests] 절전을 방해하는 요청이 있는지 확인합니다(요청은 해제하지 않음)."
+try {
+  foreach ($prl in @(Get-PowerRequestLines)) { Write-LogEntry $prl }
+} catch {
+  Write-LogEntry "PowerRequests: SKIP - 절전 방해 확인 실패: $($_.Exception.Message)"
+}
+
+# --- 상시 메모리 [#24] ---
+Write-ProgressBar "ResidentMem"
+Write-TestHeader "[ResidentMem] 며칠씩 켜져 있으면서 메모리를 많이 쓰는 프로그램을 누적 관찰합니다."
+try {
+  foreach ($rml in @(Get-ResidentMemoryLines)) { Write-LogEntry $rml }
+} catch {
+  Write-LogEntry "ResidentMem: SKIP - 상시 메모리 확인 실패: $($_.Exception.Message)"
+}
+
+# --- Driver Verifier [#25] ---
+Write-ProgressBar "DriverVerifier"
+Write-TestHeader "[DriverVerifier] 드라이버 검증이 켜져 있는지 확인합니다."
+try {
+  foreach ($dvl in @(Get-DriverVerifierLines)) { Write-LogEntry $dvl }
+} catch {
+  Write-LogEntry "DriverVerifier: SKIP - Verifier 상태 확인 실패: $($_.Exception.Message)"
+}
+
 # --- 윈도우 시작 프로그램 개수 확인 ---
 Write-ProgressBar "Startup"
 Write-TestHeader "[Startup] 시작 프로그램을 이전 실행과 비교해 새로 추가된 항목만 보고합니다."
@@ -5827,6 +6063,14 @@ try {
       $avgPost = [math]::Round((($valid | Measure-Object -Property Post -Average).Average) / 1000, 1)
       Write-LogEntry "BootPerf: INFO - 최근 $($valid.Count)회: 바탕화면까지 평균 ${avgMain}s (최대 ${maxMain}s), 전체 평균 ${avgBoot}s (로그온 후 ${avgPost}s)"
 
+      # W4 #26: 최신 부팅이 중앙값에서 크게 벗어났는지 (추정 표기 — 인과 단정 금지)
+      try {
+        $shiftPct = Get-BootShiftPercent -MainMs @($valid | ForEach-Object { [double]$_.Main })
+        if ($shiftPct -gt 30) {
+          Write-LogEntry (L ("BootPerf: INFO - 최근 부팅이 평소(중앙값)보다 {0}% 차이납니다 (급변 의심은 추정일 뿐, 원인은 단정하지 않음)" -f $shiftPct) ("BootPerf: INFO - Latest boot differs from the median by {0}% (possible sudden change; estimate only)" -f $shiftPct))
+        }
+      } catch { }
+
       if ($avgMain -gt 45 -or $maxMain -gt 90) {
         Write-LogEntry "BootPerf: WARN - 부팅이 느림 (바탕화면까지 평균 ${avgMain}s)"
         $recommendations += "[BootPerf] 부팅 지연 — 시작 프로그램/서비스 축소, 빠른 시작(fast startup) 확인, 저장장치 펌웨어·칩셋 드라이버 업데이트"
@@ -6031,6 +6275,16 @@ try {
       Write-LogEntry "Updates: WARN - Defender 보호 기능 꺼짐: $($protOff -join ', ')"
       # 자동 조치(가역): 꺼진 보호 기능을 다시 켠다. 변조 방지(Tamper Protection)가 켜져 있으면 실패할 수 있다.
       $protFixed = $false
+      # W4 #27: 타사 백신이 있으면(Defender 제외) 자동 켜기를 하지 않는다 — 충돌 방지.
+      $otherAvGuard = $false
+      try {
+        $avProds = @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction SilentlyContinue)
+        if (@($avProds | Where-Object { [string]$_.displayName -notmatch '(?i)defender|windows' }).Count -gt 0) { $otherAvGuard = $true }
+      } catch { }
+      if ($otherAvGuard) {
+        Write-LogEntry 'Updates: INFO - 타사 백신 감지 — Defender 보호 자동 켜기를 건너뜀 (#27)'
+        $protFixed = $true
+      } else {
       try {
         if ($protOff -contains 'RealTimeProtection') { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop }
         if ($protOff -contains 'BehaviorMonitor') { Set-MpPreference -DisableBehaviorMonitoring $false -ErrorAction Stop }
@@ -6048,6 +6302,7 @@ try {
         }
       } catch {
         Write-LogEntry "Updates: WARN - Defender 보호 기능 재활성화 실패: $($_.Exception.Message)"
+      }
       }
       if (-not $protFixed) {
         $recommendations += "[Updates] Defender 보호 기능이 꺼져 있습니다($($protOff -join ', ')) — Windows 보안 앱에서 켜거나 변조 방지 설정을 확인하세요."
