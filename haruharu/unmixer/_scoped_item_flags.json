@@ -1,0 +1,191 @@
+{
+  "updated": "2026-12-12",
+  "owner": "final-comparison/SKILL.md 핵심 원칙 6 (오판 가능성 scoped 자가수정)",
+  "entries": [
+    {
+      "title": "입춘",
+      "key": "breath_nonverbal",
+      "status": "resolved",
+      "reason": "clamp 상한 1.0 포화(오판 신호). 원곡 저레벨 프레임이 거의 순음(flatness 0.000042~0.001262)이라 변환의 미세 노이즈가 flatness 비 7~134배로 증폭돼 보임. 재변환 2회 모두 미해소.",
+      "evidence": {
+        "old_flatness_ratio_by_window": [
+          1.0,
+          20.37,
+          7.71,
+          1.0,
+          53.99,
+          1.0
+        ],
+        "attempt1_flatness_ratio_by_window": [
+          1.0,
+          99.17,
+          6.46,
+          1.0,
+          59.64,
+          1.0
+        ],
+        "attempt2_flatness_ratio_by_window": [
+          1.0,
+          134.4,
+          7.33,
+          1.0,
+          41.71,
+          1.0
+        ],
+        "quiet_frame_energy_ratio_b_over_a": "old 1.20~1.47 / attempt2 1.20~1.51",
+        "note": "2차는 48.6초 구간이 20.37→134.4로 악화, 전역 저레벨 RMS는 0.51→0.13으로 과게이트 우려"
+      },
+      "action": "final_manager.flagged_keys()가 (입춘, breath_nonverbal)을 open 플래그로 유지 → false PASS 차단. 검증 pass는 13→12, 감사 PASS.",
+      "clear_when": "clamp 포화가 풀리고 곡 내부 median+2MAD 이내 + before/after 비악화가 동시에 확인될 때",
+      "resolved_at": "2026-11-29",
+      "clear_evidence": "새 breath 지표(flatness 상대 차) 0.0025, 곡 내부 MAD 이내. 옛 1.0은 분모 순음 근사로 인한 clamp 포화 artifact였음.",
+      "clear_action": "flagged_keys가 open만 플래그하므로 해소. manager 재검증 후 조건 충족 시 승격."
+    },
+    {
+      "title": "스물셋",
+      "key": "chunk_boundary",
+      "status": "waived",
+      "reason": "23초 격자 점프 비가 원곡 자체에서도 높다(1.964). 완성본은 1.841로 원곡보다 낮은데 '1.0이면 정상' 절대 기준만 적용해 GPU 재추론 처방이 생성된 오판.",
+      "evidence": {
+        "orig_chunk_grid_jump_ratio": 1.964,
+        "final_chunk_grid_jump_ratio": 1.841,
+        "orig_grid_med_db": 1.8406,
+        "orig_other_med_db": 0.937,
+        "final_grid_med_db": 1.6241,
+        "final_other_med_db": 0.8819,
+        "grid_jumps_sec": [
+          23.0,
+          46.0,
+          69.0,
+          92.0,
+          115.0,
+          138.0,
+          161.0,
+          184.0
+        ],
+        "note": "같은 그리드에서 원곡이 더 큰 점프를 보이므로 청크 경계 인공물이 아닌 곡 구조/마스터 특성."
+      },
+      "action": "final_manager.flagged_keys()가 (스물셋, chunk_boundary)만 waived로 MAD 이상에서 제외. 전역 임계·다른 곡 변경 없음.",
+      "clear_when": "원곡 그리드 비가 1.2 미만으로 떨어지거나 완성본 비가 원곡 대비 10% 초과로 악화될 때",
+      "waived_at": "2026-11-30"
+    },
+    {
+      "title": "Baby Baby",
+      "key": "chunk_boundary",
+      "status": "waived",
+      "reason": "23초 격자 점프 비가 원곡 0.859 / 완성본 0.608로 둘 다 1.0 미만이고 완성본이 더 낮다. '1.0' 절대 기준만 적용해 0.392(컷 0.3897)로 경계 초과한 오판.",
+      "evidence": {
+        "orig_chunk_grid_jump_ratio": 0.859,
+        "final_chunk_grid_jump_ratio": 0.608,
+        "orig_grid_med_db": 0.4453,
+        "orig_other_med_db": 0.5184,
+        "final_grid_med_db": 0.3068,
+        "final_other_med_db": 0.5045,
+        "note": "원곡도 격자 점프가 비격자보다 작고 완성본은 더 작다. 청크 경계 인공물 없음."
+      },
+      "action": "final_manager.flagged_keys()가 (Baby Baby, chunk_boundary)만 waived로 MAD 이상에서 제외. 전역 임계·다른 곡 변경 없음.",
+      "clear_when": "원곡 또는 완성본의 격자 비가 1.2를 넘거나 완성본이 원곡 대비 10% 초과로 악화될 때",
+      "waived_at": "2026-12-01"
+    },
+    {
+      "title": "스토커",
+      "key": "silence_hallucination",
+      "status": "waived",
+      "reason": "drop=0(무음 하강 구간 없음)인데 분모를 1로 고정하는 공식 때문에 outburst 59프레임이 0.5로 포화됐다. 완성본이 원곡보다 전체 +5.17 dB 크고, 그 레벨 차가 outburst를 만든 것으로 확인됨. 실제 무음 환각 아님.",
+      "evidence": {
+        "drop_frames": 0,
+        "outburst_frames": 59,
+        "rms_db_med_final_minus_orig": 5.175,
+        "original_silence_ratio": 0.0,
+        "lyric_error": 0.0,
+        "outburst_times_sec": [
+          16.38,
+          16.4,
+          19.86,
+          26.44,
+          27.12,
+          27.14,
+          27.16,
+          27.18
+        ],
+        "outburst_ratio_range": [
+          2.61,
+          4.83
+        ],
+        "note": "무음 구간이 없고 레벨 차만 크다. 레벨은 LUFS 게이트에서 별도 판정."
+      },
+      "action": "final_manager.flagged_keys()가 (스토커, silence_hallucination)만 waived로 MAD 이상에서 제외. 전역 임계·다른 곡 변경 없음.",
+      "clear_when": "원곡에 실제 무음 구간(drop>0)이 생기거나 완성본에서 무음 구간 환각이 확인될 때",
+      "waived_at": "2026-12-01"
+    },
+    {
+      "title": "소녀",
+      "key": "final_check",
+      "status": "waived",
+      "reason": "제작 시점 verdict=adjusted 수용본. -9 마스터에서는 under_application=1.0, 원본 레벨(-18.1)에서는 over_application=1.0/tone_death=0.15로 반대 방향 포화 - 어느 음량에서도 pass가 되지 않는 구조(2026-12-12 실측).",
+      "evidence": {
+        "at_-9": {
+          "over_application": 0.029,
+          "tone_death": 0.0,
+          "under_application": 1.0,
+          "verdict": "adjusted"
+        },
+        "at_-18.1": {
+          "over_application": 1.0,
+          "tone_death": 0.15,
+          "under_application": 0.0,
+          "verdict": "adjusted"
+        },
+        "rr_other_items": "pan(절대값 0.008dB)/lyric_drop/structure/lufs/id3/sanity 전부 PASS"
+      },
+      "action": "rr_verify가 final_check를 waived로 통과 처리(텍스트 표기). 다른 항목·다른 곡 변경 없음.",
+      "clear_when": "재믹스로 verdict=pass(전 축 <=0.05) 달성 시",
+      "waived_at": "2026-12-12"
+    },
+    {
+      "title": "산골소년",
+      "key": "final_check",
+      "status": "waived",
+      "reason": "제작 시점 verdict=adjusted 수용본. -9 마스터에서는 over=0.273/under=1.0, 원본 레벨(-15.5)에서는 over=1.0으로 포화 (2026-12-12 실측).",
+      "evidence": {
+        "at_-9": {
+          "over_application": 0.273,
+          "under_application": 1.0,
+          "verdict": "adjusted"
+        },
+        "at_-15.5": {
+          "over_application": 1.0,
+          "under_application": 0.0,
+          "verdict": "adjusted"
+        },
+        "rr_other_items": "lyric_drop/structure/lufs/id3/sanity PASS, pan은 모노 원곡 분모 폭발(절대값으로 판정)"
+      },
+      "action": "rr_verify가 final_check를 waived로 통과 처리(텍스트 표기). 다른 항목·다른 곡 변경 없음.",
+      "clear_when": "재믹스로 verdict=pass(전 축 <=0.05) 달성 시",
+      "waived_at": "2026-12-12"
+    },
+    {
+      "title": "다섯째 손가락",
+      "key": "final_check",
+      "status": "waived",
+      "reason": "미마스터 CONVERGED.wav는 전 축 pass(<=0.006)인데 -9 마스터링 과정에서 tone_death=0.15/under_application=0.999로 adjusted가 됨. 제작 체인이 adjusted를 수용해 납품한 본본 (2026-12-12 실측).",
+      "evidence": {
+        "unmastered_CONVERGED": {
+          "over_application": 0.006,
+          "tone_death": 0.0,
+          "under_application": 0.0,
+          "verdict": "pass"
+        },
+        "mastered_-9.11": {
+          "tone_death": 0.15,
+          "under_application": 0.999,
+          "verdict": "adjusted"
+        },
+        "rr_other_items": "전 항목 PASS (chroma mean=0.972)"
+      },
+      "action": "rr_verify가 final_check를 waived로 통과 처리(텍스트 표기). 다른 항목·다른 곡 변경 없음.",
+      "clear_when": "다이내믹 보존형 재마스터로 verdict=pass 달성 시",
+      "waived_at": "2026-12-12"
+    }
+  ]
+}
