@@ -31,6 +31,21 @@ metadata:
   ±6/±12 같은 추측 대신 **f0 실측**으로 정한다.
 - 템포가 일정하면(20s 창별 lag 편차 < 60ms) DTW 없이 **상수 오프셋**만 쓴다.
   전역 DTW는 무음 구간에서 오정렬되므로 쓰지 않는다.
+- ⚠️ **새로 녹음한 파일은 템포 드리프트가 있을 수 있다 (2026-12-12 3차 실측).**
+  다섯째 새 녹음은 속도비 1.00315로 빨라 꼬리에서 ~0.9초 밀렸다.
+  상수 오프셋만 쓰면 후반 구절의 음정 보정이 엉뚱한 음을 당긴다.
+  반드시 창별 lag를 재고 기울기가 있으면 `live_warp.py`로 먼저 워프한다 (§2 앞).
+
+### 1.5) live_warp.py (드리프트 교정)
+```powershell
+& 'D:\ApplioV3.2.9\env\python.exe' -u 'I:\code\haruharu\unmixer\live_warp.py' `
+  '<raw.wav>' '<원곡 voice_0.wav>' '<raw_warped.wav>'
+```
+- 2단계 측정: 전역 오프셋(±25s) → 20초 창별 lag(중심 ±1.2s),
+  lag(t)=a·t+b 가중 피팅(잔차 >0.15s 점 제외), 3차 보간 워프.
+  이전 정렬 prep이 있으면 그걸 참조하면 창 상관이 더 높다.
+- 기울기 |a| < 0.0005면 워프 생략하고 상수 오프셋만 써도 된다.
+- 워프 후 잔차 lag가 ±60ms 이내인지 확인한다 (다섯째 3차: 최대 55ms).
 
 ### 2) live_prep.py
 ```powershell
@@ -47,6 +62,9 @@ metadata:
   → `live_f0.txt` (t,f0 10ms 격자, 값이 곧 최종 출력 Hz)
 - ⚠️ 게이트를 샘플 단위 RMS로 계산할 때 `np.repeat(act, 441)` 금지(길이 폭발 → gate 0).
   `scipy.ndimage.uniform_filter1d`로 샘플 단위 게이트를 만든다.
+- ⚠️ **옥타브는 파일마다 실측한다.** prep의 ×2는 −1옥타브 녹음 전용이다.
+  캐시의 raw cents(live−ref) 중앙값이 −1200 근처일 때만 맞고,
+  0 근처면 ×2를 빼야 한다. (다섯째 3차: −1252cent → ×2 유지)
 
 ### 3) live_convert.py
 ```powershell
@@ -60,6 +78,8 @@ metadata:
 - ⚠️ 인덱스 경로는 `...\models\meguminv2d_e420\...index` (meguv2d 아님).
 - 청크 경계 1s 크로스페이드. 산출물 JSON에 청크별 gain/rms 기록.
 - 스모크 테스트: `--start 20 --dur 40`으로 40초만 먼저 변환해 f0 일치 확인 후 전곡.
+- ⚠️ prep peak가 0.6 이하면 변환 전에 peak ~0.9로 게인업한다 (새 녹음은 작게 녹음되는 경우가 많음).
+  f0 캐시/게이트는 상대 레벨 기준이라 무영향. 다섯째 3차: 0.568→0.90 적용.
 
 ### 4) live_mix.py
 ```powershell
