@@ -1,5 +1,5 @@
-﻿자동 유지보수 (Windows) — 사용 방법    [v1.21.0 / 2026-12-19]
-Auto Maintenance for Windows — How to Use  [v1.21.0 / 2026-12-19]
+﻿자동 유지보수 (Windows) — 사용 방법    [v1.22.0 / 2026-12-26]
+Auto Maintenance for Windows — How to Use  [v1.22.0 / 2026-12-26]
 自動メンテナンス（Windows）｜使い方ガイド 🪟🔧✨
 =====================================
 

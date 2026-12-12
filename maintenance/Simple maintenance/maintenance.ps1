@@ -46,6 +46,8 @@ param(
   [switch]$SelfTestW3,
   # v1.21.0: W4 판정 함수(절전요청 파싱·부팅급변·상시메모리·Verifier)만 가상 데이터로 검증하고 종료.
   [switch]$SelfTestW4,
+  # v1.22.0: W5 판정 함수(2회확인·백업날짜·unattend)만 가상 데이터로 검증하고 종료.
+  [switch]$SelfTestW5,
   # v1.18.0: 휴지통 조용 삭제(개별 확인 창 없음)만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
   [switch]$SelfTestRecycle,
   # v1.18.1: A/Y/N/X 선택 해석과 파일별 번호 선택을 가상 데이터로 검증하고 종료.
@@ -222,6 +224,10 @@ $script:newbieExplainMap = [ordered]@{
   'POWERREQUESTS' = [pscustomobject]@{ No=44; Ko='절전 방해 확인'; En='PowerRequests (sleep blockers)'; HintKo='컴퓨터가 자려고 할 때 깨워 두는 프로그램이 있는지 세어 알려줘요. 프로그램은 건드리지 않아요.'; HintEn='Counts programs keeping the PC awake. Programs are never touched.' }
   'RESIDENTMEM'   = [pscustomobject]@{ No=45; Ko='상시 메모리 사용량'; En='ResidentMem (long-running memory)'; HintKo='며칠씩 계속 켜져 있으면서 메모리를 많이 쓰는 프로그램을 알려줘요. 종료시키지는 않아요.'; HintEn='Notes programs that stay running for days using lots of memory. Nothing is closed.' }
   'DRIVERVERIFIER'= [pscustomobject]@{ No=46; Ko='드라이버 검증 상태'; En='DriverVerifier (driver checking)'; HintKo='드라이버를 엄격히 검사하는 기능이 켜져 있으면 알려줘요. 느려지거나 멈출 수 있어서 확인이 필요해요.'; HintEn='Reports when strict driver verification is on. It can slow the PC or cause crashes, so check it.' }
+  'FIREWALL'      = [pscustomobject]@{ No=47; Ko='방화벽 공용 설정'; En='Firewall (public profile)'; HintKo='공용 와이파이에서 쓰는 방화벽이 꺼져 있으면 알려줘요. 켤지는 묻고 나서만 해요.'; HintEn='Reports when the public-Wi-Fi firewall is off. Turning it on requires your yes.' }
+  'EVENTLOGFULL'  = [pscustomobject]@{ No=48; Ko='기록 보관함이 꽉 참'; En='EventLogFull (log is full)'; HintKo='윈도우 기록 보관함이 꽉 차면 알려줘요. 정리 전에 먼저 백업하는 방법부터 안내해요.'; HintEn='Reports when a Windows log is full. It guides a backup-first cleanup and never clears it alone.' }
+  'BACKUPSTATUS'  = [pscustomobject]@{ No=49; Ko='백업 마지막 날짜'; En='BackupStatus (last backup)'; HintKo='마지막 백업이 언제였는지 알려줘요. 오랫동안 안 됐으면 경고해요.'; HintEn='Shows when the last backup was. Warns when it is overdue.' }
+  'UNATTEND'      = [pscustomobject]@{ No=50; Ko='암호가 적힌 흔적 확인'; En='Unattend (plaintext password trace)'; HintKo='암호가 파일에 그대로 적힌 흔적이 있는지 찾기만 해요. 암호 내용은 읽지 않아요.'; HintEn='Only checks whether a password was left in plain text. Password values are never read.' }
   'REBOOT'       = [pscustomobject]@{ No=0;  Ko='재부팅 대기 상태'; En='Pending reboot'; HintKo='파일 교체를 위해 재부팅이 필요하다는 뜻입니다. 재부팅하면 일부 검사 결과가 더 정확해져요.'; HintEn='A reboot is pending to replace files. Results are more accurate after restarting.' }
   'ADMIN'        = [pscustomobject]@{ No=0;  Ko='관리자 권한'; En='Administrator rights'; HintKo='컴퓨터 설정을 바꿀 수 있는 권한이 있는지 확인합니다.'; HintEn='Checks whether the script has rights to change system settings.' }
 }
@@ -911,6 +917,184 @@ function Get-BootShiftPercent {
   return [math]::Round(([math]::Abs([double]$MainMs[0] - $med) / $med) * 100, 0)
 }
 
+# ============================================================
+# v1.22.0 (W5): 방화벽·이벤트로그 포화·2회 확인·백업 상태·unattend 흔적
+#   실행이 붙는 항목(#28 켜기)은 대화형 Y 에서만. 로그 정리(#30)는 실행하지 않고 안내만 한다.
+# ============================================================
+
+# W5 #31: 2회 확인 판정 (순수 함수) — 두 번의 측정값이 같을 때만 '일치'로 본다.
+function Test-DoubleCheckAgree {
+  param($First, $Second)
+  return ([string]$First -ceq [string]$Second)
+}
+
+# W5 #31: 2회 확인 래퍼. RDP 세션에서는 확인을 건너뛰고 이상으로 판정하지 않는다.
+#   반환 true = 두 번 모두 이상(true)으로 확인됨. 간격 기본 60초(30~120초 범위 권장).
+function Invoke-DoubleCheck {
+  param([Parameter(Mandatory = $true)][scriptblock]$Probe, [int]$IntervalSec = 60)
+  $ses = [string]$env:SESSIONNAME
+  if ($ses -match 'RDP|ICA') { return $false }
+  $a = $false; $b = $false
+  try { $a = [bool](& $Probe) } catch { $a = $false }
+  if ($IntervalSec -gt 0) { Start-Sleep -Seconds $IntervalSec }
+  try { $b = [bool](& $Probe) } catch { $b = $false }
+  return ($a -and $b)
+}
+
+# W5 #28: 공유 폴더 존재 판정 (순수 함수) — 공유가 있으면 방화벽을 끈 것이 의도일 수 있다.
+function Test-PublicSharePresent {
+  param([int]$ShareCount)
+  return ($ShareCount -gt 0)
+}
+
+function Get-FirewallPublicLines {
+  $out = @()
+  $prof = $null
+  try { $prof = Get-NetFirewallProfile -Name Public -ErrorAction SilentlyContinue } catch { }
+  if ($null -eq $prof) {
+    $out += L 'Firewall: SKIP - 공용 방화벽 프로필을 읽지 못했습니다' 'Firewall: SKIP - Could not read the public firewall profile'
+    return $out
+  }
+  if ($prof.Enabled) {
+    $out += L 'Firewall: PASS - 공용 방화벽 켜짐' 'Firewall: PASS - Public firewall on'
+    return $out
+  }
+  $shareCount = 0
+  try { $shareCount = @(Get-SmbShare -ErrorAction SilentlyContinue | Where-Object { [string]$_.Name -notmatch '[\$]' }).Count } catch { }
+  if (Test-PublicSharePresent -ShareCount $shareCount) {
+    $out += L 'Firewall: INFO - 공용 방화벽 꺼짐이나 공유 폴더가 있어 의도한 설정으로 보고 건너뜀' 'Firewall: INFO - Public firewall off, but shares exist; treated as intentional and skipped'
+    return $out
+  }
+  $out += L 'Firewall: WARN - 공용 방화벽이 꺼져 있습니다 — 공용 Wi-Fi에서 위험할 수 있습니다' 'Firewall: WARN - Public firewall is off - risky on public Wi-Fi'
+  if ($script:canPromptUser) {
+    $ans = ''
+    try { $ans = Read-Host (L '공용 방화벽을 켜시겠습니까? [Y/N]' 'Turn the public firewall on? [Y/N]') } catch { }
+    if ($ans -match '^(y|yes|예|ㅇ|1)$') {
+      $rc = -1
+      try { Set-NetFirewallProfile -Name Public -Enabled True -ErrorAction Stop; $rc = 0 } catch { $rc = -1 }
+      if ($rc -eq 0) {
+        $out += L 'Firewall: INFO - 공용 방화벽 켜기 적용 완료' 'Firewall: INFO - Public firewall turned on'
+      } else {
+        $out += L 'Firewall: WARN - 켜기 실패 — 관리자 권한이 필요합니다' 'Firewall: WARN - Turn-on failed - admin rights needed'
+      }
+    }
+  }
+  return $out
+}
+
+# W5 #30: 이벤트 로그 포화 (보고·안내만 — 백업 없는 로그 삭제는 절대 하지 않는다).
+function Get-EventLogFullLines {
+  $out = @()
+  $full = @()
+  foreach ($lname in @('System', 'Application', 'Security')) {
+    try {
+      $lg = Get-WinEvent -ListLog $lname -ErrorAction Stop
+      if ($lg -and $lg.IsLogFull) { $full += $lname }
+    } catch { }
+  }
+  if ($full.Count -eq 0) {
+    $out += L 'EventLogFull: PASS - 가득 찬 이벤트 로그 없음' 'EventLogFull: PASS - No full event logs'
+    return $out
+  }
+  # W5 #31 적용: 포화 로그는 30초 뒤 한 번 더 확인해 일시적 오판을 거른다.
+  $confirmed = @()
+  foreach ($lname in $full) {
+    $probe = {
+      try { return [bool](Get-WinEvent -ListLog $lname -ErrorAction Stop).IsLogFull } catch { return $false }
+    }
+    if (Invoke-DoubleCheck -Probe $probe -IntervalSec 30) { $confirmed += $lname }
+  }
+  if ($confirmed.Count -eq 0) {
+    $out += L ("EventLogFull: INFO - 가득 찼던 로그 {0}개가 재확인에서 정상으로 돌아옴 (일시 판정)" -f $full.Count) ("EventLogFull: INFO - {0} log(s) looked full but recheck came back normal" -f $full.Count)
+    return $out
+  }
+  $out += L ("EventLogFull: WARN - 이벤트 로그가 가득 참: {0} — 새 기록이 남지 않을 수 있습니다" -f ($confirmed -join ', ')) ("EventLogFull: WARN - Event log(s) full: {0} - new entries may stop" -f ($confirmed -join ', '))
+  $out += L 'EventLogFull: INFO - 정리는 백업 먼저: 관리자에서 wevtutil epl <로그> <백업파일> 로 저장한 뒤에만 정리하세요 (키트는 실행하지 않음)' 'EventLogFull: INFO - Back up first (wevtutil epl as admin) before any cleanup; the kit does not run it'
+  return $out
+}
+
+# W5 #33: wbadmin 출력에서 날짜만 뽑는다 (순수 함수, 로케일 2형식 지원).
+function Get-LatestBackupDate {
+  param([AllowNull()][AllowEmptyString()][string]$Text)
+  if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+  $best = $null
+  foreach ($m in [regex]::Matches([string]$Text, '\d{4}-\d{2}-\d{2}')) {
+    $d = [datetime]::MinValue
+    if ([datetime]::TryParse($m.Value, [ref]$d)) { if ($null -eq $best -or $d -gt $best) { $best = $d } }
+  }
+  foreach ($m in [regex]::Matches([string]$Text, '\b\d{1,2}/\d{1,2}/\d{4}\b')) {
+    $d = [datetime]::MinValue
+    if ([datetime]::TryParse($m.Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$d)) { if ($null -eq $best -or $d -gt $best) { $best = $d } }
+  }
+  return $best
+}
+
+# W5 #33: 백업이 오래됐는지 판정 (순수 함수). 날짜를 못 읽으면 오래된 것으로 본다.
+function Test-BackupStale {
+  param($Latest, [datetime]$Now)
+  if ($null -eq $Latest) { return $true }
+  return ((([datetime]$Latest).Date - $Now.Date).TotalDays -lt -7)
+}
+
+function Get-BackupStatusLines {
+  $out = @()
+  $txt = ''
+  try { $txt = (& wbadmin.exe get versions 2>&1 | Out-String) } catch { }
+  $latest = Get-LatestBackupDate -Text $txt
+  $now = Get-Date
+  if ($null -eq $latest) {
+    $out += L 'BackupStatus: INFO - 백업 버전을 읽지 못했습니다 (Windows 백업을 쓰지 않으면 정상일 수 있음)' 'BackupStatus: INFO - Could not read backup versions (normal if Windows Backup is unused)'
+    return $out
+  }
+  $days = [int]($now.Date - ([datetime]$latest).Date).TotalDays
+  if (Test-BackupStale -Latest $latest -Now $now) {
+    $out += L ("BackupStatus: WARN - 마지막 Windows 백업이 {0}일 전입니다" -f $days) ("BackupStatus: WARN - Last Windows backup was {0} day(s) ago" -f $days)
+  } else {
+    $out += L ("BackupStatus: INFO - 마지막 Windows 백업 {0}일 전 ({1})" -f $days, ([datetime]$latest).ToString('yyyy-MM-dd')) ("BackupStatus: INFO - Last Windows backup {0} day(s) ago ({1})" -f $days, ([datetime]$latest).ToString('yyyy-MM-dd'))
+  }
+  return $out
+}
+
+# W5 #39: unattend.xml 평문 암호 판정 (순수 함수). 값 자체는 판정에만 쓰고 반환·기록하지 않는다.
+function Test-UnattendHit {
+  param([AllowNull()][AllowEmptyString()][string]$Content)
+  if ([string]::IsNullOrWhiteSpace($Content)) { return $false }
+  $m = [regex]::Match([string]$Content, '<Password>(.*?)</Password>', [Text.RegularExpressions.RegexOptions]::Singleline)
+  if ($m.Success -and $m.Groups[1].Value.Trim().Length -gt 0) { return $true }
+  return $false
+}
+
+function Get-UnattendLines {
+  $out = @()
+  $cands = @(
+    (Join-Path $env:WINDIR 'Panther\unattend.xml'),
+    (Join-Path $env:WINDIR 'Panther\autounattend.xml'),
+    (Join-Path $env:WINDIR 'System32\Sysprep\unattend.xml')
+  )
+  $found = 0
+  foreach ($p in $cands) {
+    try {
+      if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+      $content = [IO.File]::ReadAllText($p)
+      if ($content.Length -gt 1048576) { $content = $content.Substring(0, 1048576) }
+      if (Test-UnattendHit -Content $content) { $found++ }
+    } catch { }
+  }
+  $infPath = Join-Path $env:WINDIR 'System32\Sysprep\sysprep.inf'
+  try {
+    if (Test-Path -LiteralPath $infPath -PathType Leaf) {
+      $inf = [IO.File]::ReadAllText($infPath)
+      if ($inf -match '(?im)^\s*Password\s*=\s*\S+') { $found++ }
+    }
+  } catch { }
+  if ($found -gt 0) {
+    $out += L ("Unattend: WARN - 평문 암호 흔적 {0}건 발견 — 즉시 확인이 필요합니다 (암호 값은 읽지 않음)" -f $found) ("Unattend: WARN - {0} plaintext password trace(s) found - review now (values not read)" -f $found)
+  } else {
+    $out += L 'Unattend: PASS - 평문 암호 흔적 없음' 'Unattend: PASS - No plaintext password traces'
+  }
+  return $out
+}
+
 # W1 #1: 0xC000000D 는 "잘못된 파라미터"라는 범용 NTSTATUS 다. 코드 단독으로 원인을 단정하지 않는다.
 #   UPDATEFAIL 블록에서 이 코드가 보이면 아래 진단 안내를 출력한다(읽기 전용 / 복구 명령 실행 없음).
 #   동반 이벤트(41/1001/7000)의 실제 ID, 최근 KB 는 "읽을 수 있으면 실제 값"을,
@@ -1141,6 +1325,37 @@ none
   if (-not (Test-DriverVerifierActive -VerifyDrivers '' -VerifyDriverLevel 0)) { Write-Output 'OK: verifier empty off' } else { Write-Output 'FAIL: verifier empty'; $w4Fail++ }
   Write-Output "SelfTestW4: fail=$w4Fail"
   if ($w4Fail -gt 0) { exit 1 }
+  exit 0
+}
+
+if ($SelfTestW5) {
+  $w5Fail = 0
+  if ((Test-DoubleCheckAgree -First 'a' -Second 'a')) { Write-Output 'OK: double agree' } else { Write-Output 'FAIL: double agree'; $w5Fail++ }
+  if (-not (Test-DoubleCheckAgree -First 'a' -Second 'b')) { Write-Output 'OK: double disagree' } else { Write-Output 'FAIL: double disagree'; $w5Fail++ }
+  $script:dcCalls = 0
+  $dcProbe = { $script:dcCalls++; return $true }
+  if ((Invoke-DoubleCheck -Probe $dcProbe -IntervalSec 0) -and $script:dcCalls -eq 2) { Write-Output 'OK: double invoke twice' } else { Write-Output "FAIL: double invoke calls=$($script:dcCalls)"; $w5Fail++ }
+  $script:dcCalls2 = 0
+  $dcProbe2 = { $script:dcCalls2++; return ($script:dcCalls2 -lt 2) }
+  if (-not (Invoke-DoubleCheck -Probe $dcProbe2 -IntervalSec 0)) { Write-Output 'OK: double needs both' } else { Write-Output 'FAIL: double needs both'; $w5Fail++ }
+  $oldSes = $env:SESSIONNAME
+  try {
+    $env:SESSIONNAME = 'RDP-Tcp#7'
+    if (-not (Invoke-DoubleCheck -Probe $dcProbe -IntervalSec 0)) { Write-Output 'OK: double rdp skip' } else { Write-Output 'FAIL: double rdp skip'; $w5Fail++ }
+  } finally { $env:SESSIONNAME = $oldSes }
+  if ((Test-PublicSharePresent -ShareCount 2)) { Write-Output 'OK: share present' } else { Write-Output 'FAIL: share present'; $w5Fail++ }
+  if (-not (Test-PublicSharePresent -ShareCount 0)) { Write-Output 'OK: share absent' } else { Write-Output 'FAIL: share absent'; $w5Fail++ }
+  $bd1 = Get-LatestBackupDate -Text "Backup time: 2026-12-01 03:00`nBackup time: 2026-11-20 03:00"
+  if ($bd1 -and ([datetime]$bd1).ToString('yyyy-MM-dd') -eq '2026-12-01') { Write-Output 'OK: backup iso latest' } else { Write-Output "FAIL: backup iso -> $bd1"; $w5Fail++ }
+  $bd2 = Get-LatestBackupDate -Text 'Backup time: 12/1/2026 3:00 AM'
+  if ($bd2 -and ([datetime]$bd2).ToString('yyyy-MM-dd') -eq '2026-12-01') { Write-Output 'OK: backup us latest' } else { Write-Output "FAIL: backup us -> $bd2"; $w5Fail++ }
+  if ($null -eq (Get-LatestBackupDate -Text 'nothing here')) { Write-Output 'OK: backup none' } else { Write-Output 'FAIL: backup none'; $w5Fail++ }
+  if ((Test-UnattendHit -Content '<Password>secret</Password>')) { Write-Output 'OK: unattend hit' } else { Write-Output 'FAIL: unattend hit'; $w5Fail++ }
+  if (-not (Test-UnattendHit -Content '<Password></Password>')) { Write-Output 'OK: unattend empty' } else { Write-Output 'FAIL: unattend empty'; $w5Fail++ }
+  if (-not (Test-UnattendHit -Content '<Password/>')) { Write-Output 'OK: unattend selfclose' } else { Write-Output 'FAIL: unattend selfclose'; $w5Fail++ }
+  if (-not (Test-UnattendHit -Content '<UserAccounts/>')) { Write-Output 'OK: unattend absent' } else { Write-Output 'FAIL: unattend absent'; $w5Fail++ }
+  Write-Output "SelfTestW5: fail=$w5Fail"
+  if ($w5Fail -gt 0) { exit 1 }
   exit 0
 }
 
@@ -5157,6 +5372,42 @@ try {
   foreach ($dvl in @(Get-DriverVerifierLines)) { Write-LogEntry $dvl }
 } catch {
   Write-LogEntry "DriverVerifier: SKIP - Verifier 상태 확인 실패: $($_.Exception.Message)"
+}
+
+# --- 공용 방화벽 [#28] ---
+Write-ProgressBar "Firewall"
+Write-TestHeader "[Firewall] 공용 방화벽 프로필이 켜져 있는지 확인합니다."
+try {
+  foreach ($fwl in @(Get-FirewallPublicLines)) { Write-LogEntry $fwl }
+} catch {
+  Write-LogEntry "Firewall: SKIP - 공용 방화벽 확인 실패: $($_.Exception.Message)"
+}
+
+# --- 이벤트 로그 포화 [#30, 2회 확인 #31 적용] ---
+Write-ProgressBar "EventLogFull"
+Write-TestHeader "[EventLogFull] 가득 찬 이벤트 로그가 있는지 확인합니다(정리는 안내만)."
+try {
+  foreach ($elf in @(Get-EventLogFullLines)) { Write-LogEntry $elf }
+} catch {
+  Write-LogEntry "EventLogFull: SKIP - 이벤트 로그 확인 실패: $($_.Exception.Message)"
+}
+
+# --- 백업 상태 [#33] ---
+Write-ProgressBar "BackupStatus"
+Write-TestHeader "[BackupStatus] 마지막 Windows 백업이 언제인지 확인합니다."
+try {
+  foreach ($bsl in @(Get-BackupStatusLines)) { Write-LogEntry $bsl }
+} catch {
+  Write-LogEntry "BackupStatus: SKIP - 백업 상태 확인 실패: $($_.Exception.Message)"
+}
+
+# --- unattend 평문 암호 흔적 [#39] ---
+Write-ProgressBar "Unattend"
+Write-TestHeader "[Unattend] 설치 설정 파일에 암호가 그대로 적힌 흔적이 있는지 확인합니다(값은 읽지 않음)."
+try {
+  foreach ($unl in @(Get-UnattendLines)) { Write-LogEntry $unl }
+} catch {
+  Write-LogEntry "Unattend: SKIP - 설치 설정 확인 실패: $($_.Exception.Message)"
 }
 
 # --- 윈도우 시작 프로그램 개수 확인 ---
