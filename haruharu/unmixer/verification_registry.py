@@ -75,14 +75,34 @@ def safe_title(title: str) -> str:
     return re.sub(r'[\\/:*?"<>|]+', "_", str(title)).strip() or "compare"
 
 
+_JLOAD_CACHE: dict = {}
+
+
 def jload(path: str, default=None):
-    if not path or not os.path.exists(path):
+    """(경로, mtime, 크기) 키 캐시. 작업 폴더 매니페스트 전수 스캔 비용을 줄인다.
+
+    캐시 객체를 그대로 반환한다(deepcopy 없음) — 호출자는 반환값을 수정하지 말 것.
+    load_registry의 setdefault는 멱등이라 캐시 객체에 적용돼도 안전하다.
+    """
+    if not path:
         return default
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
+        st = os.stat(path)
     except Exception:
         return default
+    key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+    hit = _JLOAD_CACHE.get(key)
+    if hit is not None:
+        return hit
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return default
+    if len(_JLOAD_CACHE) > 512:
+        _JLOAD_CACHE.clear()
+    _JLOAD_CACHE[key] = data
+    return data
 
 
 def jdump(path: str, data) -> None:
@@ -91,6 +111,9 @@ def jdump(path: str, data) -> None:
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
+    ap = os.path.abspath(path)
+    for k in [k for k in _JLOAD_CACHE if k[0] == ap]:
+        del _JLOAD_CACHE[k]
 
 
 def load_registry() -> dict:
@@ -324,12 +347,19 @@ def _manifest_entries() -> dict[str, dict]:
     return out
 
 
+_WORK_DIRS_CACHE = {"at": 0.0, "dirs": []}
+
+
 def _all_work_dirs() -> list[str]:
-    """unmixer 하위 레거시 폴더뿐 아니라 bam 작업 폴더까지 탐색.
+    """unmixer 하위 레거시 폴더뿐 아니라 bam 작업 폴더까지 탐색 (60초 TTL 캐시).
 
     종전에는 HERE(unmixer) 하위만 뒤져 bam/BUS_manifest 곡들의
-    매핑이 실패했다 (2026-12-12 감사에서 확인).
+    매핑이 실패했다 (2026-12-12 감사에서 확인). resolve가 호출마다
+    전수 glob을 하면 느려 TTL 캐시를 둔다.
     """
+    now = datetime.now(timezone.utc).timestamp()
+    if _WORK_DIRS_CACHE["dirs"] and now - _WORK_DIRS_CACHE["at"] < 60:
+        return list(_WORK_DIRS_CACHE["dirs"])
     found: set[str] = set()
     roots = [HERE, os.path.normpath(os.path.join(HERE, "..", "bam"))]
     for pat in ("BUS_manifest.json", "auto_chain_report.json"):
@@ -340,7 +370,9 @@ def _all_work_dirs() -> list[str]:
                 if base in ("_final_recheck", "_final_gate_out", "_provenance", "_calibration"):
                     continue
                 found.add(d)
-    return sorted(found)
+    out = sorted(found)
+    _WORK_DIRS_CACHE.update(at=now, dirs=out)
+    return list(out)
 
 
 def find_work_dir(title: str, original: str = "") -> tuple[str, str]:

@@ -142,7 +142,13 @@ def apply_lag(live, n_ref, lag):
 
 
 def main():
+    if "-h" in sys.argv or "--help" in sys.argv:
+        print("사용: live_warp.py <live.wav> <ref_lane.wav> <out.wav> [--piecewise]")
+        return
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) < 3:
+        print("사용: live_warp.py <live.wav> <ref_lane.wav> <out.wav> [--piecewise]")
+        sys.exit(2)
     piecewise = "--piecewise" in sys.argv
     live_p, ref_p, out_p = args[:3]
     live = read(live_p)

@@ -136,6 +136,12 @@ def smooth_nan(x, valid, win=15):
 
 
 def main():
+    if "-h" in sys.argv or "--help" in sys.argv:
+        print("사용: live_prep.py <live.wav> <workdir> <ref_lane.wav> <instrumental.wav>")
+        return
+    if len(sys.argv) < 5:
+        print("사용: live_prep.py <live.wav> <workdir> <ref_lane.wav> <instrumental.wav>")
+        sys.exit(2)
     live_p, work, ref_p, inst_p = sys.argv[1:5]
     os.makedirs(work, exist_ok=True)
     qc = {}
