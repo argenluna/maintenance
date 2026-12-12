@@ -1,6 +1,6 @@
 ---
 name: music-mixing
-description: 음악/노래/보컬/오디오 작업의 유일한 진입점 스킬. 원곡 커버·보컬 변환 곡을 스템 분리(언믹싱)→RVC 변환→이펙트→믹싱→검증→마스터링까지 전체 파이프라인을 실행·재개할 때. "음악", "노래", "보컬", "목소리", "변환", "분리", "언믹싱", "RVC", "이펙트", "믹스", "믹싱", "리메이크", "커버 곡", "보컬 갈아끼우기", "마스터링", "음원", "하루하루 bam 세션" 관련 요청이면 "변환만/분리만" 같은 좁은 발화도 예외 없이 이 스킬을 먼저 로드. 실제 검증된 명령과 환경 경로 포함.
+description: 음악/노래/보컬/오디오 작업의 유일한 진입점 스킬. 원곡 커버·보컬 변환 곡을 스템 분리(언믹싱)→RVC 변환→이펙트→믹싱→검증→마스터링까지 전체 파이프라인을 실행·재개할 때. 음색 기반 +6(모델 내 소년 톤 기준점, 절대 높이 기준 없음, 원곡 화음 관계 유지), 불협화음 조정, 화음 조정 규칙 포함. "음악", "노래", "보컬", "목소리", "변환", "분리", "언믹싱", "RVC", "이펙트", "믹스", "믹싱", "리메이크", "커버 곡", "보컬 갈아끼우기", "마스터링", "음원", "하루하루 bam 세션", "불협화음", "음색 기반 +6", "소년 톤 기준점", "절대 높이 기준 없음", "원곡과 조화 유지", "화음 조정" 관련 요청이면 "변환만/분리만" 같은 좁은 발화도 예외 없이 이 스킬을 먼저 로드. 실제 검증된 명령과 환경 경로 포함.
 metadata:
   opencode/slash: "true"
 ---
@@ -12,15 +12,72 @@ metadata:
 > 이 스킬이 체인을 판단하고 필요하면 `voice-conversion`, `unmixing`, `effect`,
 > `effect-verification`, `master-volume` 등 단계 스킬을 추가로 로드한다.
 >
+> ⭐ **라이브/직접 녹음 입력은 `live-vocal` 스킬로 분기한다 (2026-12-12).**
+> 반주 bleed가 없는 보컬 단독 녹음(휴대폰 m4a 등)은 언믹싱하지 않고
+> 디클릭→디노이즈→원곡 정렬→참조 f0 주입 RVC→톤/리버브/레벨 믹스로 처리한다.
+> 코드 `live_prep.py` / `live_convert.py` / `live_mix.py`, 절차는 `live-vocal/SKILL.md`.
+>
 > ⭐ 저장 경로 (2026-11-28 사용자 확정): **신규 작업 완성본은 `I:\Becomp song`**에 저장한다.
 > 경로 소유자는 `I:\code\haruharu\unmixer\delivery_config.py` 한 곳이고 스크립트는
 > `D.resolve()`/`D.find()`를 쓴다. `I:\completesong`은 그 이전 작업(기존 29곡 +
 > 대기 중이던 4곡) 보관용이며 새 작업을 덮어쓰지 않는다.
 >
-> ⭐ 남자 파트 기본값 (2026-11-28 사용자 확정): **여자 메인 + feat 남자**, **남녀 듀엣**곡은
-> 남자 레인/구간을 **+6반음**으로 잡는다. 메구밍 키 기준 +6이면 남자 파트로 충분하다는
-> 판단이며, 더 큰 이동은 하지 않는다. 여성 리드와 반주는 `pitch=0` / `key_shift=0` 유지.
-> 구간 이동은 `gpu_fix_queue.shift_segments()`로 처리하고 경계는 크로스페이드한다.
+> ⭐ **공용 변환 기본값 (2026-11-30 사용자 확정 — 11-29 규칙 대체)** — 별도의 주문이
+> 없으면 **음색(화자 클러스터) 기준으로 +6을 기본값으로 잡되, 원음·화음·반주·듀엣과
+> 불협화음이 생기면 그 부분만 조정한다.** 사용자 확정 원문:
+> > "공용 변환 수정해야겠다.  +6을 기본으로 잡고 화음일 경우 원음에 맞는 화음으로 변환해야 될 거 같은데"
+> > "그러니까 목소리 음색 기반 +6으로 잡아놓고 원음이나 화음이나 반주나 듀엣에 불협화음이지 않게 조정하라는 거야"
+>
+> - 기본값: 음색 기준 남자 레인 `+6`, 여자 레인 `pitch=0` / `key_shift=0`.
+>   **전 레인 일괄 +6 금지**는 그대로다. 사용자가 "남자 파트는 원곡 그대로 / `pitch=0`"처럼
+>   명시하면 사용자 주문이 우선한다(예: Fun Fun Shout).
+> - 판정 방법(유지): 파일명·레인 순서를 믿지 말고 오디오 내용으로 판정한다.
+>   ① 분리된 각 레인의 해당 구간을 1초 창으로 잘라 ECAPA 화자 임베딩 → 2클러스터,
+>   ② 각 클러스터의 pyin f0 중앙값을 비교해 **낮은 쪽=남자**(실측 220Hz vs 440Hz),
+>   ③ 레인별 클러스터 점유율로 음색 기준 남자/여자 레인을 확정한다.
+>   ⚠️ 여성 솔로 오분류 차단 가드(2026-12-01 추가): 낮은 클러스터 f0가
+>   `MALE_CLUSTER_MAX_F0=260Hz`를 넘거나, 두 클러스터 차이가 `CLUSTER_GAP_MIN_SEMI=3.5`반음
+>   미만이면 남자로 판정하지 않는다. 솔로 남/여는 자동 스킵(`no_male_lane`).
+>   공용 구현·상수는 `I:\code\haruharu\unmixer\gender_pitch_rules.py`.
+> - 불협화음 조정: `apply_default_lane_pitch(..., dissonance_context=...)`에
+>   원음/화음/반주/듀엣의 f0(Hz) 또는 MIDI 음표를 출처별로 넘긴다. 단2도·장2도·트리톤이
+>   감지되면 **해당 레인만** 기본값 ±4반음 안에서 덜 불협화한 값으로 바꾸고
+>   반환값의 `adjustments`(레인/반음/이유)에 기록한다. 참조음이 없는 호출은 종전 동작.
+> - 적용 위치: RVC `pitch`는 0 유지, `rvc_ready.wav`의 지정 구간만
+>   `gender_pitch_rules.shift_segments()`(formant preserved + 0.1s 크로스페이드,
+>   PID별 임시파일·0-패딩)로 이동. `gpu_fix_queue` 의존은 제거됨.
+> - 필수 검증: 조정이 없으면 남자 +6.0 / 여자 0.0반음, 조정이 있으면 `adjustments`의
+>   반음값과 레인별 실측이 일치하는지 확인한다(무조건 +6 검증 아님).
+>   공용 구현은 `I:\code\haruharu\unmixer\gender_pitch_rules.py` (`classify_lanes`,
+>   `apply_default_lane_pitch`, `verify_lane_pitch`).
+> - 배경: 2026-11-29 단순 성별 규칙(남자 +6/여자 0)으로 정한 뒤, 2026-11-30 사용자가
+>   "음색 기반 +6 + 불협화음 조정"으로 대체 확정. 날짜·근거는 `음악-믹싱.md` 상단.
+>
+> ⭐ **+6 의미 보강 (2026-11-30 3차 사용자 확정)** — 사용자 원문:
+> > "내가 +6이라고 한 건 그게 이 모델에서 가장 소년 같은 목소리 높이라서 말한거고. 높이에 대한 절대적인 기준은 없는 걸로 해도 돼"
+>
+> +6은 메구밍 모델에서 가장 소년 같은 톤이 나오는 **기준점/출발점**일 뿐 **절대 높이
+> 기준이 아니다.** 최종 목표는 원음·화음·반주·듀엣의 **화음/배음 관계를 원곡대로 유지**하는 것이며, 이를 위해
+> 반음은 +6에서 자유롭게 벗어나 조정해도 된다. 위 1차 규칙을 대체하지 않고 **의미를
+> 명확히 하는 보강**이다. 여자 레인 `pitch=0`, 전 레인 일괄 +6 금지, `key_shift=0`
+> 기본은 그대로 유지. 날짜·원문·수치는 `음악-믹싱.md` 상단 3차 섹션이 소유한다.
+
+> ⭐ **변환 전 입력 점검 (2026-12-01 추가)** — 라이브·발췌 의심 입력은 체인을 돌리기 전에
+> (a) 공식 음원과 **크로마 CQT 정렬**(유사도·offset)로 같은 녹음인지, 중간에 잘리지 않았는지
+> 확인하고, (b) `_lyrics/<제목>.txt`가 **한글 포함**인지와 원곡 60~75s 전사 대비
+> char-2gram **precision**으로 같은 곡인지 확인한다.
+> 스토커 사례: 입력이 공식 369.6s의 앞 226.8s 발췌(유사도 0.968, offset 0)라
+> 곡 후반 55.6s가 누락 → 사용자 지시로 전량 삭제. 같은 날 스토커·Baby Baby 가사 파일이
+> 동명 다른 곡(영어)으로 잡힌 것도 적발해 lrclib 정곡 가사로 교체했다.
+> 절차·수치는 `음악-믹싱.md` 6차, 납품 수치는 `final-comparison/최종-비교.md` 19차.
+> ⭐ **잘린 입력의 복구 (2026-12-01 7차 추가)** — 발췌본으로 판명되면 같은 곡의
+> **완곡 커버/다른 녹음**을 새 소스로 쓰는 것도 유효하다. 커버는 템포·편곡이 달라
+> 선형 크로마 정렬이 실패하므로, 발췌 여부는 **전사 구간 완결성**(첫 소절~마지막 소절)으로
+> 판단한다. 라이브 토크 제거 요구도 완곡 커버에서는 자동 충족된다.
+> 마스터도 곡별 예외가 필요할 수 있다: 원곡 LRA가 넓고 I가 낮으면(스토커 −18.7/14.6)
+> 기본 −9 LUFS가 다이내믹을 붕괴시킨다. **마스터 전 `CONVERGED.wav`(5축 pass)를 기준으로
+> 목표별 A/B**를 돌려 `rr_verify` 전 축 ≤0.05를 만족하는 목표를 고른다(스토커 −13.7,
+> Baby Baby −13.7). 수치는 `음악-믹싱.md` 7차, `final-comparison/최종-비교.md` 20차.
 
 2026-10-18~10-20 "음악 믹싱" 세션에서 검증된 작업 흐름. 원곡 보컬을 메구밍(meguminV2d_e420) RVC 보컬로 교체하는 커버制作 파이프라인.
 
@@ -47,16 +104,17 @@ I:\completesong\                     # 이전 작업/기존 29곡 보관
 3) 2단계 스템 분리       → sep_gpu.py (보컬/반주 → 리드/화음)
 4) RVC 변환             → 분리 M/B 각각 변환 (합쳐변환보다 항상 우세)
 5) 후처리 믹스           → 게이트 → 톤매칭 EQ → 리버브 → rms 정규화+리미터 → AB → PCM_24
-6) 최종 음량 평탄화      → 2패스 loudnorm I=-9:TP=-1:LRA=7 → mp3 320k → 디코드 재검증
+6) 최종 음량 평탄화      → master_unify_v3 (−9 LUFS/TP −1, LRA 고정 없음, 곡별 --target-i 예외) → mp3 320k → 디코드 재검증
 ```
 
 ### ⭐ 6단계 "음량 평탄화"는 곡 만들기 시작부터 적용 (2026-11-23 확정)
-> ⚠️ 이 절과 아래 LRA=7 명령은 **과거 bam 세션 기준**이다. 현재 납품 체인은
+> ⚠️ 이 절의 **LRA=7 2패스 상세는 과거 bam 세션 기준**이다. 현재 납품 체인은
 > `master-volume` 스킬(`master_unify_v3.py`, −9 LUFS / TP −1, LRA 고정 없음)을 쓰고,
-> `auto_chain.py`가 5단계에서 자동 호출한다. 새 곡은 아래 151행의 전체 체인을 따른다.
+> `auto_chain.py`가 5단계에서 자동 호출한다. 아래 `핵심 명령` 5~6)은 현행 경로/마스터로
+> 갱신했고, 새 곡의 표준은 `🤖 전체 체인 자동 실행` 절의 `auto_chain.py`다.
 
-- rms 정규화만 하면 **곡별 체감 음량이 제각각**이 된다. 납품 mp3는 반드시 아래 2패스 loudnorm을 거친다.
-- 목표: **통합 음량 I=−9 LUFS / 트루피크 TP=−1 dBTP / LRA=7** (K-pop·CD 마스터 기준. 유튜브·스포티파이 업로드용은 I=−14).
+- rms 정규화만 하면 **곡별 체감 음량이 제각각**이 된다. (과거 bam 기준) 납품 mp3는 2패스 loudnorm을 거쳤다.
+- (과거) 목표: **통합 음량 I=−9 LUFS / 트루피크 TP=−1 dBTP / LRA=7** (K-pop·CD 마스터 기준. 유튜브·스포티파이 업로드용은 I=−14). 현행은 I=−9/TP=−1, **LRA 고정 없음**.
 - **평탄화 = 곡 전체 평균 음량을 맞추는 것**. 곡 안의 다이내믹(LRA)은 유지한다(추가 압축 금지). 단, LRA가 10 LU를 넘어 게인 캡에 걸리는 곡만 전단 압축 예외 적용.
 - 1패스 → JSON의 `input_i/input_tp/input_lra/input_thresh/target_offset` 획득 → 2패스에서 `measured_*` + `offset` 주입 → **디코드된 mp3로 재측정**까지가 원칙(MP3 인코딩 시 TP +1~2 dBTP 솟음).
 - 상세 명령·예외 처리·검증 스크립트: `tone-adjust\톤-조절.md` 상단 "대량 mp3 음량 일괄 정규화" 절 + `I:\code\normalize_audio\batch_loudnorm.py`.
@@ -93,6 +151,9 @@ RVC 변환본이 **신디/패드처럼** 들릴 때, EQ나 화음 레이어를 �
 
 ## 핵심 명령 (복사-붙여넣기)
 
+> ℹ️ 아래 블록은 과거 bam 세션 재현용 예시를 **현재 경로/마스터로 갱신**한 것이다.
+> 신규 곡의 표준은 아래 `🤖 전체 체인 자동 실행` 절의 `auto_chain.py` 한 줄이다.
+
 ```powershell
 # 0) 원곡 통합 분석 (신규 곡은 이것부터 — 해체+레이어+f0/옥타브/화음/오토튠/잔향/에코/EQ + 재조립 파라미터 리포트)
 python I:\code\haruharu\analyze_orig.py "H:\곡.wav"                # → <입력위치>\analysis\<곡명>\analyze_report.txt
@@ -121,14 +182,15 @@ python holssi_render25.py v46     # env 세트 일괄 렌더
 python holssi_ab.py v12 v13 --spot 35.0,15 --spot 120.0,2.3 --out ab_v12v13.wav
 
 # 5) mp3 납품 + 인코딩 후 재검증
-ffmpeg -i work\holssi_megumin_v46.wav -codec:a libmp3lame -b:a 320k -ar 44100 -ac 2 "I:\completesong\곡명.mp3"
+ffmpeg -i work\holssi_megumin_v46.wav -codec:a libmp3lame -b:a 320k -ar 44100 -ac 2 "I:\Becomp song\곡명.mp3"
 python holssi_deliver46.py   # peak -1.0dB 정규화 + 320k/44100/stereo + 디코드 재검증
 python ziae_checkmp3.py
 
-# 6) 최종 음량 평탄화 (모든 곡 default — 2패스)
-ffmpeg -i "I:\completesong\곡명.mp3" -af "loudnorm=I=-9:TP=-1:LRA=7:print_format=json" -f null -   # 1패스: measured_* 획득
-ffmpeg -i "I:\completesong\곡명.mp3" -af "loudnorm=I=-9:TP=-1:LRA=7:measured_I=<I>:measured_TP=<TP>:measured_LRA=<LRA>:measured_thresh=<TH>:offset=<OFF>:linear=true" -c:a libmp3lame -b:a 320k -ar 44100 -ac 2 "I:\completesong\곡명_flat.mp3"
-python I:\code\normalize_audio\verify_folder.py I:\completesong   # 디코드 재검증
+# 6) 최종 음량 평탄화 (현행) — master_unify_v3, -9 LUFS / TP -1, LRA 고정 없음
+python I:\code\haruharu\unmixer\master_unify_v3.py "work\곡명.wav" "I:\Becomp song\곡명.mp3"
+# 곡별 예외: 원곡 I/LRA가 낮으면 --target-i -13.7 처럼 목표를 바꾼다(근거는 _verification_registry.json).
+# 과거 bam 세션의 2패스 `loudnorm I=-9:TP=-1:LRA=7`은 신규 곡에 쓰지 않는다(이력).
+python I:\code\haruharu\unmixer\rr_verify.py "곡명"   # 8항목 납품 검증(태그·가사 포함)
 ```
 
 ## 환경 (그대로 사용)
@@ -148,6 +210,9 @@ python I:\code\normalize_audio\verify_folder.py I:\completesong   # 디코드 �
 
 > ⚠️ 아래 파일명은 **과거 bam 세션 규칙**(수식어 포함)이다. 현재 규칙은
 > `I:\Becomp song\<곡이름>.mp3` — `megumin`/`RVC`/`cover` 등 수식어 금지.
+> **예외(2026-12-02 사용자 확정)**: 같은 곡을 다른 RVC 모델로 병행 생성할 때만
+> `<곡이름>_<모델명>.mp3`(예: `이 지금_ANNA.mp3`)로 모델을 표시하고, 기본 납품본은
+> 수식어 없는 파일 하나만 유지한다.
 > 곡 설정 핵심은 지금도 유효한 교훈으로 남긴다. (경로 변경 전 파일은 `I:\completesong` 보관)
 
 | 곡 | 납품 파일 | 확정 설정 핵심 |
@@ -161,7 +226,8 @@ python I:\code\normalize_audio\verify_folder.py I:\completesong   # 디코드 �
 ## 상위 / 하위 스킬
 
 - **pthmod** — 모델(.pth) 자체의 인벤토리·음역/감정 커버리지·재학습/교체 판단. 믹싱과 별개 도메인. `I:\code\.opencode\skills\pthmod\`
-- **mixing-toolkit** (상위 진입점) — 곡별 스크립트를 공용화한 실행 도구킷 + 전체 워크플로우 자동화/진단 폴백. `I:\code\haruharu\mixing_toolkit\`. 새 곡은 여기서 시작
+- **mixing-toolkit** (공용 RVC 워커 + 2-스템 워크플로우) — `auto_chain`/`bus_pipeline_det`이 공용으로 쓰는 `rvc_convert.py` 워커와 M/B 2-스템 수동 파이프라인(`I:\code\haruharu\mixing_toolkit\`, 기본 납품 `I:\Becomp song`).
+  ⚠️ 신규 mp3 1곡의 주력 전체 자동화 진입점은 **`I:\code\haruharu\unmixer\auto_chain.py`**다(4레인 내용 검출 → 혼성 음색피치 → RVC → 밸런스 → 이펙트 → 보충 → 수렴 → 마스터 → `I:\Becomp song`).
 - **unmixing** — mp3 → 보컬 레인 분리. 화음/백보컬/합창 자동 역할 판정. `I:\code\.opencode\skills\unmixing\`
 - **voice-conversion** — RVC 변환 파라미터 전부 (index_rate/protect/f0 method/f0 파일 주입)
 - **effect** — ⭐ unmix→RVC→effect→mix→effect-verification 체인의 effect 단계. 원곡에서 이펙트 패턴/파형을 자동 읽어 변환본에 전이. 228개 DSP + 자동 감지/자기검증. 전 레인 일괄 리버브는 삭제됨. `python assemble.py <manifest>`로 전체 조립. `I:\code\.opencode\skills\effect\`
@@ -172,11 +238,14 @@ python I:\code\normalize_audio\verify_folder.py I:\completesong   # 디코드 �
 ### 🔗 mk-cover (2026-11-25 추가)
 master-volume → I:\\Becomp song 저장(신규) → **mk-cover** (커버/가수 LUN/가사). I:\\code\\.opencode\\skills\\mk-cover\\
 
-### 🔗 전체 체인 순서 (2026-11-24 확정, 2026-11-26 레인밸런스 명시)
+### 🔗 전체 체인 순서 (2026-11-24 확정, 2026-11-26 레인밸런스, 2026-12-01 자동 가드/2026-12-02 고역복원 추가)
 ```
-unmix(분리) → [레인검출] → RVC(변환) → rvc-verification → pitch
+unmix(분리) → [레인검출] → gender_pitch_rules(혼성만 남자+6·솔로 스킵) → RVC(변환)
+  → rvc-verification → gate_drop_guard(레인 무음절단 감시) → pitch
   → effect(자동 감지/추출/적용) → mix(합산 + 레인별 밸런스) → effect-verification(5축+밸런스)
-  → supplement-effect → effect-verification 2차 → 게이트 → 수렴 → master-volume → 저장 → mk-cover
+  → supplement-effect → effect-verification 2차 → 게이트 → 수렴 → master-volume
+  → hf_restore(tone_death 10~16k 결손 시 원곡 보컬 고역 치환·회귀 시 rollback)
+  → 저장 → mk-cover
                                                                                     │
                                               (저장 후 독립) final-comparison ←──────┘
 ```
@@ -208,11 +277,21 @@ effect 강도 배율을 되돌려 최대 2회 재조립한다(`assemble.py --no-
   밸런스 근거로 쓰지 말 것.
 - 자기검증: 합성 2레인(리드 0.5배 누출) → 역할 게인 2.0, 대비 5.0→5.0 복원 확인. ✅
 
-#### 🤖 전체 체인 자동 실행 + 사례 루프 (2026-11-26)
-- `I:\code\haruharu\unmixer\auto_chain.py <원곡.mp3> <작업폴더> <제목> [--key-shift N]`
+#### 🤖 전체 체인 자동 실행 + 사례 루프 (2026-11-26, 2026-12-01 연계 보강)
+- `I:\code\haruharu\unmixer\auto_chain.py <원곡.mp3> <작업폴더> <제목> [--key-shift N] [--target-i -9.0] [--no-gender-pitch] [--with-lyric-match] [--raw]`
   한 곡을 위 체인 **전부** 돌리고 사례까지 등록한다. 단계별 산출물 있으면 skip.
-  남성 보컬곡은 `key_match.py`로 실측한 반음 수를 `--key-shift`에 넣고,
-  **곡 전체를 transpose한 뒤 RVC pitch=0** (보컬만 transpose하면 반주와 어긋남).
+  - `--raw`는 "효과·음량 조절 없이 분리→RVC 변환만" 요청용이다. auto_fx·lane_balance·게인자동화·버스엔벨로프 복원·
+    `match_level`·보충·수렴·마스터·고역복원을 생략하고 RVC 정규화만 원본 RMS로 되돌린다. `BUS_raw.json` 값이 요청과
+    다르면 분리부터 재실행한다. raw는 피크가 1.0을 넘을 수 있으므로 `steps.final_check.clip_pct_final`/`peak_final`을 확인한다.
+    2026-12-10 소녀·산골소년 적용(1레인, 효과 0, zigzag 6.69→7.88 / 7.58→8.47).
+  - 남성 솔로곡은 `key_match.py`(분리 보컬 입력)로 실측한 반음 수를 `--key-shift`에 넣고,
+    **곡 전체를 transpose한 뒤 RVC pitch=0** (보컬만 transpose하면 반주와 어긋남).
+  - 혼성 곡은 `bus_pipeline_det.py`가 `gender_pitch_rules.py`를 자동 호출해 남자 레인만 +6(불협화음 조정 포함) 적용하고, 여성 솔로·남성 솔로는 자동 스킵한다(`--no-gender-pitch`로 비활성화).
+  - RVC 후 `gate_drop_guard`가 레인별 무음 절단을 점검해 리포트에 남기고, `--dry-run`에서도 `MASTERED.mp3`에 대해 `fx_verify`+`lyric_drop_scan`을 수행한다(`--with-lyric-match` 시 Whisper A/B 포함).
+  - 가사 수집(`fetch_lyrics.py`)에 아티스트 힌트·원곡 길이(`--duration`)·한글 가중치를 전달해 동명 타곡 오매칭을 차단한다.
+  - 고LRA/저음량 곡은 `--target-i`로 곡별 예외 목표를 넘긴다.
+  - `MASTERED.mp3` 재사용은 `master_sig.json`(CONVERGED 크기·mtime + 목표 LUFS)이 일치할 때만 한다. 목표를 바꾸면 자동 재마스터해 이전 목표본을 잘못 검증하지 않는다.
+  - 마스터 후 `hf_restore.py`가 `tone_death`의 10~16kHz 결손을 감지하면 원곡 보컬버스 고역을 **치환**한 후보를 만들어 5축·`d1` 스파이크를 재측정하고, 개선+무회귀일 때만 채택한다(회귀 시 rollback, `hf_restore.json` 기록).
 - 결과: `<work>/auto_chain_report.json` + `_calibration/lane_cases.json` +
   `_calibration/auto_cases.json`. 사례에는 검출信心·RVC verdict·밸런스 게인·
   보충 게이트·수렴 거리·최종 verdict를 evidence로 붙인다(순환검증 회피).
@@ -281,4 +360,4 @@ effect 강도 배율을 되돌려 최대 2회 재조립한다(`assemble.py --no-
 34. **원곡이 거의 무음인 스템을 RVC 변환하면 "고스트 보컬"이 생겨 음정이 떨어지고 떨린다** — 아틀란티스 55~65s / 112~142s은 srcM rms 0.006(실제 리드 구간 0.07~0.13)인데 convM이 0.03~0.12 생성. 40ms FFT로 `src mag 2~7 vs conv mag 28~65` 확인 필요(crepe 플래그만으로 판단 금지). 두 스템 F0 상관이 −0.15 / 0.46으로 엉뚱한 음이 겹쳐 맥놀이 발생. **해결=원곡 스템 50ms RMS로 lo=0.010/hi=0.025 소프트 게이트(0.15s 페이드)** — 고스트는 −22dB 감쇠, 실리드 구간은 −0.2dB 이내 변화. 단 기존 묵음 복구 구간은 게이트 강제 개방으로 보호할 것(v8).
 35. **crepe 옥타브 플래그는 "원곡 dominant peak와 비교" 없이 절대 패치하지 말 것(재확인)** — 아틀란티스 B 111.7 / 134.1 / 137.9~138.5s에서 crepe는 ±12st를報告했으나 40ms FFT는 원곡/변환본 모두 1033~1076Hz·839~883Hz로 동일. 실제 오류는 M 고스트였음(교훈 31과 동일 함정 반복).
 36. **RVC 고음 "찢어짐"은 클립/HF가 아니라 주기성 붕괴이며, 스펙트럼 보간으로는 고치지 말 것** — 아틀란티스 121~183s는 v8/ref HF비 0.9~1.1·clip 0인데도 원곡 per>0.7 구간의 13.6%(M)~23.2%(B)에서 변환 per<0.4로 붕괴(168.37s 877Hz→489Hz 등). 스펙트럼은 오히려 flatness가 낮아져 과토널. 크랙 프레임 magnitude를 이웃 프레임으로 보간한 v9은 **위상 불일치로 "다 뭉개졌다"는 청취 결과로 거부**. 추론 파라미터도 i0.30→i0.00(붕괴 12.6→12.0%), crepe→rmvpe(13.3%, 오차 7.3%)로 유의미한 개선 없음. `G_Megumin*_init.pth`는 generator-only라 `get_vc()` 실패. → **모델 한계 확정**. 2026-11-24에 만든 학습 모델 4종 36개 .pth는 전량 삭제됨(음색 양보 거부). 모델 수준 재시도·판단은 `pthmod` 스킬로 이관. 무의미한 재시도 금지.
-37. **음량 평탄화는 곡 생성 파이프라인의 마지막 단계(6단계)이지 사후 선택이 아니다** — rms/peak 정규화만으로는 곡별 LUFS가 ±5dB 이상 어긋난다(CRIS 실측 −3.4~−22.4). 모든 납품본에 2패스 loudnorm `I=-9:TP=-1:LRA=7`을 기본 적용하고 **디코드 mp3로 재측정**할 것. 단 "평탄화"는 곡 전체 평균을 맞추는 것이지 곡 안 다이내믹을 지우는 게 아니다(LRA는 유지, 10 LU 초과 곡만 전단 압축 예외). 새 보컬 부스트 버전을 나중에 덮어쓰면 다시 조용해지므로 **최종 파일 확정 후 반드시 재적용**할 것(아틀란티스 본편/v7이 작업 후 재교체되어 −14로 회귀한 사례).
+37. **음량 평탄화는 곡 생성 파이프라인의 마지막 단계(6단계)이지 사후 선택이 아니다** — rms/peak 정규화만으로는 곡별 LUFS가 ±5dB 이상 어긋난다(CRIS 실측 −3.4~−22.4). 모든 납품본을 **`master_unify_v3.py`(−9 LUFS / TP −1, LRA 고정 없음)** 로 평탄화하고 **디코드 mp3로 재측정**할 것. 원곡 I/LRA가 낮은 곡은 `--target-i` 예외를 쓴다(예: 스토커 −12.3, Baby Baby −13.7). 과거 2패스 `loudnorm I=-9:TP=-1:LRA=7`은 이력이며 신규 곡에 쓰지 않는다. "평탄화"는 곡 전체 평균을 맞추는 것이지 곡 안 다이내믹을 지우는 게 아니다(LRA는 유지, 10 LU 초과 곡만 전단 압축 예외). 새 보컬 부스트 버전을 나중에 덮어쓰면 다시 조용해지므로 **최종 파일 확정 후 반드시 재적용**할 것(아틀란티스 본편/v7이 작업 후 재교체되어 −14로 회귀한 사례).

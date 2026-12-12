@@ -10,6 +10,7 @@
 | 음악·노래·보컬·오디오 관련 모든 요청 (분리/변환/이펙트/믹싱/검증/마스터링 포함) | 스킬 `music-mixing` (진입점) → 스킬 본문의 체인에 따라 단계 스킬 추가 로드 | `I:\code\.opencode\skills\music-mixing\` |
 | 완성본↔원곡 통합 비교 ("뭐가 다른지", "음색 빼고 같은지", 프레임별 차이) | `music-mixing` 진입 후 스킬 `final-comparison` (저장 후 독립 비교 전용) | `I:\code\.opencode\skills\final-comparison\` |
 | 보컬 레인 수(성부 수) 결정·과분해 진단 ("몇 레인", "3성부", "5성부") | 스킬 `lane-splicer` (분리 전 보컬 버스 측정 기준) | `I:\code\.opencode\skills\lane-splicer\` |
+| 라이브/직접 녹음 보컬 변환 ("라이브 녹음", "소음 제거", "박자 정렬", "음정 정렬") | 스킬 `live-vocal` (디클릭→디노이즈→정렬→참조 f0 주입 RVC→믹스) | `I:\code\.opencode\skills\live-vocal\` |
 | 자동 정리 스크립트·예약 작업·로그 | `I:\code\scripts\AGENTS.md` | 해당 디렉터리 |
 | 유지보수 키트(버전·배포 슬롯·설치·자동 업데이트) | `I:\code\maintenance\AGENTS.md` | 해당 디렉터리 |
 
