@@ -1,0 +1,137 @@
+{
+  "spec_version": "2.0",
+  "updated": "2026-12-02",
+  "owner": "I:\\code\\haruharu\\unmixer\\verification_registry.py",
+  "policy": {
+    "keep_staging_on_promote": true,
+    "require_overwrite_confirm": true,
+    "max_same_fail_retries": 3,
+    "default_loudness": {
+      "target_i": -9.0,
+      "tol_i": 1.0,
+      "strict_tol_i": 0.07,
+      "max_tp": -0.5,
+      "strict_max_tp": -0.9
+    },
+    "chroma_thresholds": {
+      "mean_min": 0.8,
+      "p05_min": 0.55
+    },
+    "mad_noise_floor": 0.1,
+    "systemic_median_cap": 0.4,
+    "systemic_high_count": 4,
+    "systemic_high_val": 0.5
+  },
+  "compare_roots": [
+    "I:\\code\\haruharu\\unmixer\\_final_gate_out",
+    "Z:\\opencode\\verify_run",
+    "Z:\\opencode\\old_compare"
+  ],
+  "loudness_exceptions": {
+    "Baby Baby": {
+      "target_i": -13.7,
+      "tol_i": 0.5,
+      "max_tp": -0.5,
+      "orig_i": -13.69,
+      "orig_lra": 11.6,
+      "approved_at": "2026-12-01",
+      "source_doc": "최종-비교.md 19차",
+      "reason": "원곡 I -13.69 / LRA 11.6, -9.42 강제 시 LRA 6.9·crest 0.56배로 붕괴 — 원곡 음량 우선 사용자 승인(-13.72)"
+    },
+    "스토커": {
+      "target_i": -12.3,
+      "tol_i": 0.5,
+      "max_tp": -0.5,
+      "orig_i": -12.35,
+      "orig_lra": 7.8,
+      "approved_at": "2026-12-02",
+      "source_doc": "최종-비교.md 22차 / 음악-믹싱.md 9차",
+      "reason": "원곡 I -12.35 / LRA 7.8. -9 강제 시 under_application 0.603·d1 3384 붕괴 — 원곡 음량 우선 -12.3 채택(전 축 <=0.05). RVC 리드 10~16k 결손은 원곡 보컬 고역 치환으로 복원."
+    },
+    "별 보러 가자": {
+      "target_i": -9.9,
+      "tol_i": 0.5,
+      "max_tp": -0.5,
+      "orig_i": -9.72,
+      "orig_lra": null,
+      "approved_at": "2026-12-01",
+      "source_doc": "최종-비교.md 19차",
+      "reason": "원곡 I -9.72, -9.0 부스트 시 리미터 crest 압축 발생 — 6k+ -1.4dB + TARGET_I=-9.9 채택"
+    },
+    "이 지금": {
+      "target_i": -12.4,
+      "tol_i": 0.5,
+      "max_tp": -0.5,
+      "orig_i": -12.49,
+      "orig_lra": 6.7,
+      "approved_at": "2026-12-02",
+      "source_doc": "음악-믹싱.md 10차 / 최종-비교.md 23차",
+      "reason": "원곡 I -12.49 / LRA 6.7. -9 강제 시 LRA 3.9(원곡의 58%)·기존 불량본 5.3보다 평탄 — 원곡 음량 -12.4 채택(5축 전부 <=0.034, chroma 0.9609)."
+    },
+    "이 지금_ANNA": {
+      "target_i": -12.4,
+      "tol_i": 0.5,
+      "max_tp": -0.5,
+      "orig_i": -12.41,
+      "approved_at": "2026-12-12",
+      "source_doc": "Becomp 전곡 검증 (2026-12-12)",
+      "reason": "이 지금 ANNA 변형본. 동일 원곡 음량 스펙(-12.4) 계승, 실측 I=-12.41."
+    }
+  },
+  "user_holds": {
+    "Lullaby": "사용자 청취 확정(현상 유지)",
+    "자장가": "사용자 청취 확정(현상 유지)",
+    "너랑 나": "사용자 청취 확정(현상 유지)",
+    "금요일에 만나요": "사용자 청취 확정(현상 유지)",
+    "Love wins all": "사용자 청취 확정(현상 유지)"
+  },
+  "excluded_from_move": {
+    "Love wins all": "대기 중 작업(GPU 큐) — 기존 저장소에 남겨야 함",
+    "금요일에 만나요": "대기 중 작업(GPU 큐) — 기존 저장소에 남겨야 함",
+    "너랑 나": "대기 중 작업(GPU 큐) — 기존 저장소에 남겨야 함"
+  },
+  "title_aliases": {
+    "어린이": "Childlike",
+    "자장가": "Lullaby",
+    "언럭키": "Unlucky",
+    "시간의 바깥": "Above the Time",
+    "어젯밤": "Last Night",
+    "이 밤": "This Night",
+    "팔레트": "Palette",
+    "사랑이 잘": "Love is Good",
+    "러브 포엠": "Love Poem",
+    "블루밍": "Blueming"
+  },
+  "song_overrides": {
+    "Baby Baby": {
+      "original": "I:\\code\\haruharu\\unmixer\\_babybaby_src\\Baby Baby_원본.mp3",
+      "work": "I:\\code\\haruharu\\unmixer\\_babybaby_out",
+      "language": "ko"
+    },
+    "별 보러 가자": {
+      "original": "I:\\code\\haruharu\\unmixer\\_byeol_src\\별 보러 가자_원본.mp3",
+      "work": "I:\\code\\haruharu\\unmixer\\_byeol_out",
+      "language": "ko"
+    },
+    "스토커": {
+      "original": "H:\\십센치 10cm - 스토커 Stalker 류민희 COVER 5KEY.mp3",
+      "work": "I:\\code\\haruharu\\unmixer\\_stalker_ryu5k_chain",
+      "language": "ko"
+    },
+    "스물셋": {
+      "original": "I:\\code\\haruharu\\unmixer\\_sm23_src\\input.mp3",
+      "work": "I:\\code\\haruharu\\unmixer\\_sm23_out",
+      "language": "ko"
+    },
+    "Fun Fun Shout": {
+      "original": "I:\\code\\haruharu\\unmixer\\_funfun_src\\input.mp3",
+      "work": "I:\\code\\haruharu\\unmixer\\_funfun_out",
+      "language": "en"
+    },
+    "이 지금": {
+      "original": "H:\\아이유IU - 이 지금 가사Lyrics.mp3",
+      "work": "I:\\code\\haruharu\\unmixer\\_ijigeum_v2",
+      "language": "ko"
+    }
+  }
+}
