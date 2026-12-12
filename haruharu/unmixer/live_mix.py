@@ -24,6 +24,44 @@ def active_rms(y, p=95, frac=0.05):
     return float(np.sqrt((np.asarray(y, np.float64)[m] ** 2).mean())), m
 
 
+def debreath(voc, cache_path, depth_db, min_run_s=0.12, ramp_ms=40):
+    """긴 무성음 run(숨소리)만 감쇠. 유성/자음 경계는 ramp로 보존한다."""
+    z = np.load(cache_path)
+    voc = np.asarray(voc, dtype=np.float32)
+    shape = voc.shape
+    voc = voc.reshape(-1)
+    fl, alive = z["fl"], z["alive"]
+    n = min(len(fl), len(voc) // 441)
+    unv = (fl[:n] == 0) & alive[:n]
+    g = np.ones(n, np.float32)
+    tgt = 10 ** (depth_db / 20.0)
+    min_len = int(min_run_s / 0.01)
+    ramp = int(ramp_ms / 10)
+    idx = np.where(unv)[0]
+    runs = []
+    if len(idx):
+        s = p = idx[0]
+        for i in idx[1:]:
+            if i - p > 1:
+                runs.append((s, p)); s = i
+            p = i
+        runs.append((s, p))
+    k = 0
+    for a, b in runs:
+        L = b - a + 1
+        if L < min_len:
+            continue
+        r = min(ramp, L // 3)
+        if r > 0:
+            g[a:a + r] = np.linspace(1.0, tgt, r, endpoint=False)
+            g[b - r + 1:b + 1] = np.linspace(tgt, 1.0, r, endpoint=False)
+        g[a + r:b - r + 1] = tgt
+        k += 1
+    gs = np.interp(np.arange(len(voc)) / float(SR), np.arange(n) * 0.01, g).astype(np.float32)
+    return (voc * gs).reshape(shape), {"runs": k, "depth_db": depth_db,
+                                          "min_run_s": min_run_s, "ramp_ms": ramp_ms}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("conv")
@@ -31,6 +69,8 @@ def main():
     ap.add_argument("--wet", type=float, default=-15.0)
     ap.add_argument("--t60", type=float, default=1.5)
     ap.add_argument("--tone", type=float, default=0.5)
+    ap.add_argument("--debreath", type=float, default=0.0,
+                    help="긴 무성음(숨소리) 감쇠 dB, 0=끔")
     a = ap.parse_args()
 
     conv = A.load(a.conv, mono=True)
@@ -38,6 +78,13 @@ def main():
     inst = A.load(os.path.join(BASE, "_sep", "instrumental.wav"), mono=False)
     n = min(len(conv), len(vbus), len(inst))
     conv, vbus, inst = conv[:n], vbus[:n], (inst[:n] if inst.ndim > 1 else inst[:n])
+
+    # 0) 숨소리(긴 무성음) 감쇠
+    br = None
+    if a.debreath != 0.0:
+        cache = os.path.join(a.work, "live_f0_cache.npz")
+        conv, br = debreath(conv, cache, a.debreath)
+        print("debreath:", br)
 
     # 1) 톤 매칭 (HF 과증폭 방지 cap)
     voc, gains = A.match_tone(conv, vbus, strength=a.tone, hfcap=(5, 3.0))
@@ -74,6 +121,7 @@ def main():
     dg = D.diagnose_mix(orig, mix[:n])
     q = {
         "tone_gains_db": [round(x, 2) for x in gains],
+        "debreath": br,
         "reverb": {"t60": a.t60, "wet_db": a.wet},
         "level": {"vbus_rms": rv, "inst_rms": ri, "ratio": ratio,
                   "live_rms": rlive, "gain": g,

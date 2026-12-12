@@ -64,9 +64,14 @@ metadata:
 ### 4) live_mix.py
 ```powershell
 & 'D:\ApplioV3.2.9\env\python.exe' -u 'I:\code\haruharu\unmixer\live_mix.py' `
-  '<workdir>\live_conv.wav' '<workdir>' --wet -18 --t60 1.5 --tone 0.5
+  '<workdir>\live_conv.wav' '<workdir>' --wet -18 --t60 1.5 --tone 0.5 --debreath -9
 ```
 - 톤매칭: `mixing_toolkit.audio.match_tone` (원곡 vocal_bus 기준, strength 0.5, HF cap (5, 3.0)).
+- **de-breath (2026-12-12 추가)**: `--debreath -9`는 `live_f0_cache.npz`의 무성음 run(≥0.12s)만
+  양끝 40ms ramp로 −9dB 감쇠한다. 유성 구간 변화 −0.001dB, 숨소리 구간 −8.6dB(실측).
+- ⚠️ **conv 출력에 noisereduce를 다시 걸지 않는다.** 이미 prep에서 NR 0.7을 했고,
+  추가 NR은 noise/harm을 −14.6→−9.6dB로 악화시킨다(보컬만 깎임).
+  무음 게이트·익스팬더도 효과 없음(무음 잔여음이 이미 −70dBFS).
 - 리버브: `synthesize_reverb` t60 1.5 / wet −18dB (라이브 원본은 잔향 거의 없음).
 - 레벨: **원곡 vocal_bus(활성) / instrumental RMS 비**를 그대로 재현(0.936 실측),
   최종은 원곡 재구성(vocal_bus+inst) RMS에 맞춘다(라이브만 원곡보다 크거나 작게 두지 않는다).
@@ -76,22 +81,26 @@ metadata:
 ```powershell
 Set-Location 'I:\code\haruharu\unmixer'
 & 'D:\ApplioV3.2.9\env\python.exe' -u 'master_unify_v4.py' '<workdir>\live_mix.wav' '<workdir>\live_master.mp3'
-# 복사 후 태그(제목에 (라이브) 유지, 가사 조회는 원제목으로)
+# 복사 후 태그(제목에 (라이브) 유지)
 ```
 - 마스터 기준은 다른 곡과 동일: **−9 LUFS / TP −1**.
 - 태그: `C:\...\Python311\python.exe`에 `mutagen` 설치해 `mk_cover.tag()` 재사용.
-  제목에 수식어가 붙으면 가사 파일(`_lyrics\<원제목>.txt`)을 못 찾으므로,
-  ① 임시 TIT2=원제목 → ② `mk_cover.tag()` → ③ TIT2를 최종 제목으로 덮어쓰기.
+  최종 TIT2를 가진 파일을 그대로 넘기면 가사 파일을 못 찾아 USLT가 생기지 않는다.
+  가사가 정확할 때만 원제목으로 조회하도록 TIT2를 잠시 바꿨다가 되돌린다.
+  ⚠️ `_lyrics\<제목>.txt`가 잘못된 가사면 굽지 않는다(다섯째: '너랑 나' 가사 오류).
 
 ## 검증 (이 순서로)
 1. 변환 직후: 출력 f0 vs 목표 f0 (abs50 ≥ 0.95), 출력 f0 vs 원곡 리드 (abs50 ≥ 0.90).
    다섯째 실측: vs 목표 98.5%, vs 리드 92.6%(abs100 97.8%), IQR 25cent.
 2. 정렬 잔차: 20s 창별 lag 중앙값 0, 편차 ±45ms 이내(다섯째 실측).
 3. 7밴드 스펙트럼 차(원곡 재구성 대비). HF −1~−2dB는 이 프로젝트 표준 허용 범위.
-4. `final_compare.py <완성> <원곡> --skip-lyrics --no-plot`로 통합 비교.
+4. **잡음 누출 검사**: 원곡 vocal_bus 활동 마스크와 라이브 conv를 비교한다.
+   원곡 무음 & conv > −45dB가 1s 이상이면 누출로 보고 원인을 본다.
+   다섯째 2차: 총 0.4s뿐(정상). conv의 HPSS noise/harm은 스튜디오 conv와 비교해 판정한다.
+5. `final_compare.py <완성> <원곡> --skip-lyrics --no-plot`로 통합 비교.
    다섯째 라이브: distance 0.5554 / fail. 기존 납품들(0.38~0.53, fail 포함)과 같은 대역이며,
    라이브라 화음 레인이 없고 원곡 자체가 −18.5 LUFS로 조용해 에너지 축 차이가 크다.
-5. 납품 전 `master_unify` loudnorm 재측정(−9.0±0.1, TP ≤ −1).
+6. 납품 전 `master_unify` loudnorm 재측정(−9.0±0.1, TP ≤ −1).
 
 ## 한계 / 남는 차이 (사용자에게 먼저 알린다)
 - **화음 레인 없음**: 원곡이 3성부여도 라이브 1명이면 1성부. 필요하면 원곡 화음 레인을
