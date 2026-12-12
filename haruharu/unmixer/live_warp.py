@@ -8,6 +8,11 @@ warped[ref_t] = live[(1+a)*ref_t + b] 로 3차 보간 워프한다 (속도비 ~0
 
 사용 (Applio env):
   D:\\ApplioV3.2.9\\env\\python.exe live_warp.py <live.wav> <ref_lane.wav> <out.wav>
+  D:\\ApplioV3.2.9\\env\\python.exe live_warp.py <live.wav> <정렬본.wav> <out.wav> --piecewise
+
+--piecewise: 선형 피팅 대신 20초 창(10초 간격) lag를 보간한다. 녹음마다
+템포가 구간별로 달라질 수 있어(다섯째 4차: 간주 후 +0.22초 이동) 선형 잔차가
+클 때 쓴다. 참조는 원곡 레인보다 이전 정렬 prep이 창 상관이 높아 더 정확하다.
 
 산출물: 워프된 wav + <out>.warp.json (피팅 계수/잔차/창별 측정)
 
@@ -20,7 +25,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
 import soundfile as sf
 import librosa
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import map_coordinates, median_filter, uniform_filter1d
 
 SR = 44100
 HOP = 220  # 5ms
@@ -39,12 +44,11 @@ def env(y):
     return e / (np.percentile(e, 99) + 1e-9)
 
 
-def fit_warp(live_p, ref_p):
-    en, er = env(read(live_p)), env(read(ref_p))
-    # 1단계: 전역 오프셋 (±25s) — 국소 탐색 중심을 잡아 헛피크 방지
+def global_offset(en, er):
+    """전역 오프셋 (±25s) — 국소 탐색 중심을 잡아 헛피크 방지."""
     n = min(len(en), len(er))
     m = int(25 * SR / HOP)
-    best_g = (-9.0, 0.0)
+    best = (-9.0, 0.0)
     for o in range(-m, m + 1):
         if o >= 0:
             x, z = en[o:n], er[:n - o]
@@ -54,16 +58,20 @@ def fit_warp(live_p, ref_p):
         if act.sum() < 500:
             continue
         cc = float(np.corrcoef(x[act], z[act])[0, 1])
-        if cc > best_g[0]:
-            best_g = (cc, o * HOP / SR)
-    g_off = best_g[1]
-    # 2단계: 창별 lag (전역 중심 ±1.2s)
+        if cc > best[0]:
+            best = (cc, o * HOP / SR)
+    return best[1], best[0]
+
+
+def measure(en, er, center, step_s=20.0):
+    """창별 최적 lag. center(전역 오프셋) ±1.2s만 탐색한다."""
     win = int(20 * SR / HOP)
+    step = int(step_s * SR / HOP)
     pts = []
-    for s0 in range(0, min(len(er), len(en)) - win, win):
+    for s0 in range(0, min(len(er), len(en)) - win, step):
         z = er[s0:s0 + win]
         best = (-9.0, 0.0)
-        for dsec in np.arange(g_off - 1.2, g_off + 1.201, 0.005):
+        for dsec in np.arange(center - 1.2, center + 1.201, 0.005):
             d = int(round(dsec * SR / HOP))
             a0 = s0 + d
             if a0 < 0 or a0 + win > len(en):
@@ -77,6 +85,13 @@ def fit_warp(live_p, ref_p):
                 best = (cc, float(dsec))
         pts.append({"t_mid": round((s0 + win / 2) * HOP / SR, 1),
                     "lag": round(best[1], 3), "corr": round(best[0], 3)})
+    return pts
+
+
+def fit_warp(live_p, ref_p):
+    en, er = env(read(live_p)), env(read(ref_p))
+    g_off, g_corr = global_offset(en, er)
+    pts = measure(en, er, g_off, step_s=20.0)
     good = [p for p in pts if p["corr"] > 0.35]
     if len(good) < 3:
         raise SystemExit("정렬 가능한 창이 부족합니다: %r" % pts)
@@ -93,33 +108,73 @@ def fit_warp(live_p, ref_p):
             break
         good = [p for p, k in zip(good, keep) if k]
     resid = d - (coef[0] * t + coef[1])
-    return float(coef[0]), float(coef[1]), pts, good, resid, g_off, best_g[0]
+    return float(coef[0]), float(coef[1]), pts, good, resid, g_off, g_corr
 
 
-def main():
-    live_p, ref_p, out_p = sys.argv[1:4]
-    a, b, pts, good, resid, g_off, g_corr = fit_warp(live_p, ref_p)
-    alpha = 1.0 + a
-    print("lag(t) = %.6f*t %+.4fs  (속도비 %.5f) 사용 창 %d개 잔차 RMS %.3fs max %.3fs" %
-          (a, b, alpha, len(good), float(np.sqrt((resid ** 2).mean())),
-           float(np.abs(resid).max()) if len(resid) else 0.0))
-    for p in pts:
-        print("  t %5.0fs lag %+6.3fs corr %.3f" % (p["t_mid"], p["lag"], p["corr"]))
+def piecewise_lag(live_p, ref_p):
+    """창별 lag를 강인 스무딩 후 보간용 (t, lag) 배열 반환."""
+    en, er = env(read(live_p)), env(read(ref_p))
+    g_off, g_corr = global_offset(en, er)
+    pts = measure(en, er, g_off, step_s=10.0)
+    good = [p for p in pts if p["corr"] > 0.35]
+    if len(good) < 3:
+        raise SystemExit("정렬 가능한 창이 부족합니다: %r" % pts)
+    lags = np.array([p["lag"] for p in good])
+    keep = np.abs(lags - median_filter(lags, size=3, mode="nearest")) <= 0.3
+    good = [p for p, k in zip(good, keep) if k]
+    t_g = np.array([p["t_mid"] for p in good])
+    lag_g = uniform_filter1d(
+        median_filter(np.array([p["lag"] for p in good]), size=3, mode="nearest"),
+        size=3, mode="nearest")
+    return t_g, lag_g, pts, g_off, g_corr
 
-    live = read(live_p)
-    n_ref = len(read(ref_p))
-    pos = (alpha * np.arange(n_ref) / SR + b) * SR
+
+def apply_lag(live, n_ref, lag):
+    """warped[ref_t] = live[ref_t + lag(t)] 3차 보간."""
+    t_axis = np.arange(n_ref) / SR
+    pos = (t_axis + lag) * SR
     valid = (pos >= 0) & (pos <= len(live) - 1)
     warped = np.zeros((n_ref, live.shape[1]), np.float32)
     for ch in range(live.shape[1]):
         warped[valid, ch] = map_coordinates(live[:, ch], [pos[valid]],
                                             order=3, mode="nearest")
+    return warped, valid, pos
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    piecewise = "--piecewise" in sys.argv
+    live_p, ref_p, out_p = args[:3]
+    live = read(live_p)
+    n_ref = len(read(ref_p))
+    if piecewise:
+        t_g, lag_g, pts, g_off, g_corr = piecewise_lag(live_p, ref_p)
+        lag = np.interp(np.arange(n_ref) / SR, t_g, lag_g)
+        warped, valid, pos = apply_lag(live, n_ref, lag)
+        print("piecewise lag 범위 %+.3f..%+.3fs 사용 창 %d개 (전역 %+.3fs corr %.3f)" %
+              (lag.min(), lag.max(), len(t_g), g_off, g_corr))
+        for p in pts:
+            print("  t %5.1fs lag %+6.3fs corr %.3f" % (p["t_mid"], p["lag"], p["corr"]))
+        meta = {"mode": "piecewise", "global_offset": g_off, "global_corr": g_corr,
+                "points": [[float(t), float(l)] for t, l in zip(t_g, lag_g)],
+                "windows": pts,
+                "valid_ref_range": [float(pos[valid][0] / SR), float(pos[valid][-1] / SR)]}
+    else:
+        a, b, pts, good, resid, g_off, g_corr = fit_warp(live_p, ref_p)
+        alpha = 1.0 + a
+        print("lag(t) = %.6f*t %+.4fs  (속도비 %.5f) 사용 창 %d개 잔차 RMS %.3fs max %.3fs" %
+              (a, b, alpha, len(good), float(np.sqrt((resid ** 2).mean())),
+               float(np.abs(resid).max()) if len(resid) else 0.0))
+        for p in pts:
+            print("  t %5.0fs lag %+6.3fs corr %.3f" % (p["t_mid"], p["lag"], p["corr"]))
+        lag = a * (np.arange(n_ref) / SR) + b
+        warped, valid, pos = apply_lag(live, n_ref, lag)
+        meta = {"mode": "linear", "global_offset": g_off, "global_corr": g_corr,
+                "alpha": alpha, "a": a, "b_sec": b,
+                "windows": pts, "used_windows": len(good),
+                "resid_rms": float(np.sqrt((resid ** 2).mean())) if len(resid) else None,
+                "valid_ref_range": [float(pos[valid][0] / SR), float(pos[valid][-1] / SR)]}
     sf.write(out_p, warped, SR, subtype="PCM_24")
-    meta = {"global_offset": g_off, "global_corr": g_corr,
-            "alpha": alpha, "a": a, "b_sec": b,
-            "windows": pts, "used_windows": len(good),
-            "resid_rms": float(np.sqrt((resid ** 2).mean())) if len(resid) else None,
-            "valid_ref_range": [float(pos[valid][0] / SR), float(pos[valid][-1] / SR)]}
     with open(out_p + ".warp.json", "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     print("saved %s (%.1fs, 유효 %.1f%%) + .warp.json" %
