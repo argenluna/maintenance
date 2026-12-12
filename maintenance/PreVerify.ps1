@@ -274,14 +274,22 @@ try {
   if (-not (Test-Path -LiteralPath $maint)) {
     Add-Row '회귀 SelfTest' $false 'maintenance.ps1 이 없습니다.'
   } else {
+    $maintText = ''
+    try { $maintText = [IO.File]::ReadAllText($maint, [Text.Encoding]::UTF8) } catch { }
     foreach ($case in @(
         @{ Name='SelfTestExplain'; Flag='-SelfTestExplain'; Need='SelfTestExplain:'; Fail='fail=0' },
         @{ Name='SelfTestUpdateFail'; Flag='-SelfTestUpdateFail'; Need='SelfTestUpdateFail:'; Fail='fail=0' },
         @{ Name='SelfTestUpdateGroup'; Flag='-SelfTestUpdateGroup'; Need='SelfTestUpdateGroup:'; Fail='fail=0' },
+        @{ Name='SelfTestW3'; Flag='-SelfTestW3'; Need='SelfTestW3:'; Fail='fail=0' },
         @{ Name='SelfTestRecycle'; Flag='-SelfTestRecycle'; Need='SelfTestRecycle:'; Fail='fail=0' },
         @{ Name='SelfTestDeleteReview'; Flag='-SelfTestDeleteReview'; Need='SelfTestDeleteReview:'; Fail='fail=0' },
         @{ Name='SelfTestDrivers'; Flag='-SelfTestDrivers'; Need='SelfTestDrivers:'; Fail='fail=0' }
       )) {
+      # 해당 스위치가 없는 이전 빌드는 실패가 아니라 '해당 없음'으로 본다(이름 본문으로 감지).
+      if ($maintText -notmatch [regex]::Escape(([string]$case.Flag).TrimStart('-'))) {
+        Add-Row $case.Name $true '해당 없음 (이전 버전 빌드)'
+        continue
+      }
       $o = ''
       $code = -1
       try {

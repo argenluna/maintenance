@@ -35,7 +35,7 @@ function Get-CurrentVersion {
 
 # --- 예약 슬롯 (UPDATE_SCHEDULE.md 의 W1~W4 / M1 행) ---
 # 버전 규칙: 오류·문구=PATCH, 기능·동작=MINOR, 구조=MAJOR.
-# 현재 1.19.0(W2 구현) → 이후 W3~W8은 1.20.0~1.25.0으로 MINOR씩 밀어 표시한다.
+# 현재 1.20.0(W3 구현) → 이후 W4~W8은 1.21.0~1.25.0으로 MINOR씩 밀어 표시한다.
 function Get-ScheduleRows {
   $p = Join-Path $root 'UPDATE_SCHEDULE.md'
   $rows = New-Object System.Collections.ArrayList
@@ -229,7 +229,7 @@ $cands = @($sched | Where-Object {
 $next = if ($cands.Count -gt 0) { $cands[0] } else { $null }
 # 로컬 카나리가 다음 주 버전을 먼저 돌리는 동안에는 공개 예약표에 현재 버전이 남지 않는다.
 # 이때는 로컬 전용 재배정표(W2~W8)에서 그 다음 주 버전을 예약으로 이어 붙인다.
-# 예: VERSION=1.18.1(다음 주 11/28 본배포 예정) → 예약 1.19.0(다다음 주 12/05).
+# 예: VERSION=1.20.0(다음 주 12/19 본배포 예정) → 예약 1.21.0(다다음 주 12/26).
 $localRows = @(Get-LocalPlannedRows)
 if ($null -eq $next) {
   $localCands = @($localRows | Where-Object {

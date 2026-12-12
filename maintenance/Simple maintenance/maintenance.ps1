@@ -42,6 +42,8 @@ param(
   [switch]$SelfTestUpdateFail,
   # v1.19.0: 업데이트 오류 코드 4그룹 분류만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
   [switch]$SelfTestUpdateGroup,
+  # v1.20.0: W3 판정 함수(종료유형·Wi-Fi 날짜·절전파일·시작해시)만 가상 데이터로 검증하고 종료.
+  [switch]$SelfTestW3,
   # v1.18.0: 휴지통 조용 삭제(개별 확인 창 없음)만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
   [switch]$SelfTestRecycle,
   # v1.18.1: A/Y/N/X 선택 해석과 파일별 번호 선택을 가상 데이터로 검증하고 종료.
@@ -212,6 +214,9 @@ $script:newbieExplainMap = [ordered]@{
   'AUTOHEAL'     = [pscustomobject]@{ No=38; Ko='자동 수리공'; En='AutoHeal (the repair bot)'; HintKo='일기장을 보고 안전하게 고칠 수 있는 것만 바로 고칩니다. 같은 사건은 두 번 고치지 않아요.'; HintEn='Fixes only safe issues from the diary and never the same event twice.' }
   'OLDDRIVERS'   = [pscustomobject]@{ No=39; Ko='오래된 드라이버 설명서 정리'; En='OldDrivers (outdated driver manuals)'; HintKo='더 새 설명서가 이미 있는데 옛것이 남은 경우입니다. 쓰는 것과 부팅 필수 것은 절대 지우지 않고, 목록 보고 y 를 눌러야 지워요.'; HintEn='Old manuals with a newer one already present. In-use and boot-critical ones are never removed; y is required.' }
   'UPDATEFAIL'   = [pscustomobject]@{ No=40; Ko='업데이트 실패 메모 (오류 코드 해석)'; En='UpdateFail (failed update notes decoded)'; HintKo='윈도우가 업데이트에 실패하며 남긴 메모를 읽어, 숫자 코드가 무슨 뜻인지 쉬운 말로 알려줍니다. 고치지는 않고 최근 30일 기록만 보여줘요.'; HintEn='Reads notes Windows left when an update failed and explains the numeric codes in plain words. It only shows the last 30 days and never changes anything.' }
+  'SHUTDOWNCAUSE' = [pscustomobject]@{ No=41; Ko='종료·재시작 원인 안내'; En='ShutdownCause (why it restarted)'; HintKo='컴퓨터가 왜 꺼지거나 다시 시작됐는지 종류만 세어 알려줘요. 누가 켰는지 같은 개인정보는 적지 않아요.'; HintEn='Counts shutdown/restart kinds only. Personal details such as who started it are never written.' }
+  'WIFIPROFILES'  = [pscustomobject]@{ No=42; Ko='Wi-Fi 기억 목록 정리'; En='WifiProfiles (saved Wi-Fi list)'; HintKo='저장된 Wi-Fi 개수를 세고, 1년 넘게 안 쓴 옛 기록은 지울지 물어봐요. 목록 이름은 결과 파일에 적지 않아요.'; HintEn='Counts saved Wi-Fi profiles and asks before removing ones unused for over a year. Names never reach result files.' }
+  'HIBERNATEFILES'= [pscustomobject]@{ No=43; Ko='절전 파일 크기'; En='HibernateFiles (sleep file size)'; HintKo='최대 절전용 파일이 얼마나 큰지 알려줘요. 줄일지는 묻고 나서만 하고, 최대 절전 메뉴가 사라질 수 있어요.'; HintEn='Shows how large the hibernate file is. It asks before shrinking it; the Hibernate menu may disappear.' }
   'REBOOT'       = [pscustomobject]@{ No=0;  Ko='재부팅 대기 상태'; En='Pending reboot'; HintKo='파일 교체를 위해 재부팅이 필요하다는 뜻입니다. 재부팅하면 일부 검사 결과가 더 정확해져요.'; HintEn='A reboot is pending to replace files. Results are more accurate after restarting.' }
   'ADMIN'        = [pscustomobject]@{ No=0;  Ko='관리자 권한'; En='Administrator rights'; HintKo='컴퓨터 설정을 바꿀 수 있는 권한이 있는지 확인합니다.'; HintEn='Checks whether the script has rights to change system settings.' }
 }
@@ -375,6 +380,15 @@ function Get-UpdateErrorCodeMeaning {
   return ''
 }
 
+# v1.20.0 최적화: Get-HotFix 전체 목록은 실행당 1회만 조회해 재사용한다(기존 3곳 중복 조회).
+$script:hotFixCache = $null
+function Get-HotFixCached {
+  if ($null -eq $script:hotFixCache) {
+    try { $script:hotFixCache = @(Get-HotFix -ErrorAction SilentlyContinue) } catch { $script:hotFixCache = @() }
+  }
+  return $script:hotFixCache
+}
+
 # W2 #11: 업데이트 오류 코드를 4개 그룹으로 분류한다 (읽기 전용 판정).
 #   코드 목록은 Microsoft 공식 "fix Windows update errors" 계열 문서의 분류를 따른다.
 #   알 수 없는 코드는 '기타/미분류' 로 두고 원인을 단정하지 않는다.
@@ -440,7 +454,7 @@ function Get-UpdateStatusSummaryLines {
   $out += "UPDATESTATUS: INFO - $verText ($buildText)"
 
   try {
-    $lastKb = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } |
+    $lastKb = Get-HotFixCached | Where-Object { $_.InstalledOn } |
       Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($lastKb -and $lastKb.InstalledOn) {
       $out += ("UPDATESTATUS: INFO - 최신 설치 KB: {0} ({1:yyyy-MM-dd})" -f $lastKb.HotFixID, $lastKb.InstalledOn)
@@ -533,22 +547,215 @@ function Get-RestorePointReport {
   return $out
 }
 
+# ============================================================
+# v1.20.0 (W3): 종료유형·Wi-Fi 프로필·절전 파일·시작 기준선 판정
+#   - 순수 판정 함수와 수집 IO 함수를 분리해 -SelfTestW3 로 가상 검증한다.
+#   - 종료 이벤트는 ID만 집계한다(이벤트 본문·계정·경로 미기록).
+#   - Wi-Fi 이름은 대화형 화면에만, 로그·결과 파일에는 개수만 남긴다.
+#   - 시작 프로그램 기준선은 항목별 해시만 저장한다(이름 평문 저장 금지).
+# ============================================================
+
+# W3 #15: 종료 이벤트 ID → 유형 키 (순수 함수). 4유형 = 요청/정상종료/비정상/기록없음.
+function Get-ShutdownCauseType {
+  param([int]$Id)
+  switch ($Id) {
+    1074 { return 'requested' }
+    6006 { return 'clean' }
+    6008 { return 'unexpected' }
+    default { return 'other' }
+  }
+}
+
+function Get-ShutdownCauseLines {
+  $out = @()
+  $evs = @()
+  try { $evs = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1074, 6006, 6008 } -MaxEvents 10 -ErrorAction SilentlyContinue) } catch { $evs = @() }
+  if ($evs.Count -eq 0) {
+    $out += L 'ShutdownCause: INFO - 최근 종료·재시작 이벤트 기록이 없습니다 (계정·경로는 기록하지 않음)' 'ShutdownCause: INFO - No recent shutdown/restart events (account and path not recorded)'
+    return $out
+  }
+  $counts = @{ requested = 0; clean = 0; unexpected = 0; other = 0 }
+  foreach ($e in $evs) { $counts[(Get-ShutdownCauseType -Id ([int]$e.Id))]++ }
+  $summary = L ("요청된 종료/재시작 {0} · 정상 종료 {1} · 비정상 종료 {2} (최근 {3}건)" -f $counts.requested, $counts.clean, $counts.unexpected, $evs.Count) ("Requested {0} · clean {1} · unexpected {2} (last {3})" -f $counts.requested, $counts.clean, $counts.unexpected, $evs.Count)
+  if ($counts.unexpected -gt 0) {
+    $out += "ShutdownCause: WARN - $summary"
+  } else {
+    $out += "ShutdownCause: INFO - $summary"
+  }
+  return $out
+}
+
+# W3 #16: NetworkList 프로필의 Date* 값은 SYSTEMTIME(16바이트) 이진이다 (순수 변환).
+function ConvertFrom-SystemTimeBytes {
+  param([AllowNull()][byte[]]$Bytes)
+  if ($null -eq $Bytes -or $Bytes.Length -lt 16) { return $null }
+  try {
+    $y = [BitConverter]::ToUInt16($Bytes, 0); $mo = [BitConverter]::ToUInt16($Bytes, 2)
+    $d = [BitConverter]::ToUInt16($Bytes, 6); $h = [BitConverter]::ToUInt16($Bytes, 8)
+    $mi = [BitConverter]::ToUInt16($Bytes, 10); $s = [BitConverter]::ToUInt16($Bytes, 12)
+    if ($y -lt 2000 -or $y -gt 2100 -or $mo -lt 1 -or $mo -gt 12 -or $d -lt 1 -or $d -gt 31) { return $null }
+    if ($h -gt 23 -or $mi -gt 59 -or $s -gt 60) { return $null }
+    return [datetime]::new([int]$y, [int]$mo, [int]$d, [int]$h, [int]$mi, [int]$s)
+  } catch { return $null }
+}
+
+# W3 #16: 1년 미연결 판정 (순수 함수). 날짜를 못 읽으면 오래된 것으로 치지 않는다.
+function Test-WifiProfileStale {
+  param($LastConnected, [datetime]$Now)
+  if ($null -eq $LastConnected) { return $false }
+  return (([datetime]$LastConnected) -lt $Now.AddDays(-365))
+}
+
+function Get-WifiProfileLines {
+  $out = @()
+  $regBase = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles'
+  $keys = @()
+  try { $keys = @(Get-ChildItem -LiteralPath $regBase -ErrorAction Stop) } catch {
+    $out += L 'WifiProfiles: SKIP - Wi-Fi 프로필 목록을 읽지 못했습니다' 'WifiProfiles: SKIP - Could not read Wi-Fi profiles'
+    return $out
+  }
+  $now = Get-Date
+  $stale = @()
+  foreach ($k in $keys) {
+    try {
+      $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction Stop
+      $nm = [string]$p.ProfileName
+      $last = ConvertFrom-SystemTimeBytes -Bytes $p.DateLastConnected
+      if ($nm -and (Test-WifiProfileStale -LastConnected $last -Now $now)) { $stale += $nm }
+    } catch { }
+  }
+  $out += L ("WifiProfiles: INFO - 저장된 Wi-Fi 프로필 {0}개 (1년 미연결 {1}개) — 이름은 결과 파일에 기록하지 않음" -f $keys.Count, $stale.Count) ("WifiProfiles: INFO - Saved Wi-Fi profiles {0} (stale over 1y {1}) - names not written to result files" -f $keys.Count, $stale.Count)
+
+  $suppressed = $false
+  try { $suppressed = [bool](Get-Cfg 'wifiProfileCleanupDisabled') } catch { }
+  $deleteOff = $false
+  try { $deleteOff = [bool](Get-Cfg 'deleteDisabled') } catch { }
+
+  # 삭제는 대화형에서만, 이 항목 전용 Y/N/X (전역 A/X 와 분리). 무인은 개수 보고만.
+  if ($stale.Count -gt 0 -and $script:canPromptUser -and -not $deleteOff -and -not $suppressed) {
+    Write-Host (L "1년 미연결 Wi-Fi 프로필 $($stale.Count)개를 찾았습니다 (삭제하면 암호를 다시 입력해야 합니다):" "Found $($stale.Count) Wi-Fi profile(s) unused for over a year (deleting requires re-entering the password):")
+    for ($i = 0; $i -lt $stale.Count; $i++) {
+      Write-Host ("  {0}. {1}" -f ($i + 1), $stale[$i])
+    }
+    $ans = ''
+    try { $ans = Read-Host (L '지울 항목 번호를 쉼표로 입력하세요 (전체=A, 없음=N, 이 항목 정리 끄기=X)' 'Enter numbers to delete, comma separated (all=A, none=N, turn this cleanup off=X)') } catch { $ans = 'N' }
+    $choice = Get-DeleteChoice -Answer $ans
+    if ($choice -eq 'X') {
+      $null = Set-CfgBool -Key 'wifiProfileCleanupDisabled' -Value $true
+      $out += L 'WifiProfiles: INFO - 오래된 프로필 정리 질문을 이 항목에서 껐습니다 (X 선택)' 'WifiProfiles: INFO - Stale-profile cleanup prompt turned off for this item (X)'
+      return $out
+    }
+    $picked = @()
+    if ($choice -eq 'A') { $picked = @(0..($stale.Count - 1)) }
+    elseif ($choice -eq 'Y') {
+      $numAns = ''
+      try { $numAns = Read-Host (L '지울 번호 (쉼표 구분, 예: 1,3):' 'Numbers to delete (comma separated, e.g. 1,3):') } catch { $numAns = '' }
+      $picked = @(Get-DeleteSelection -Answer $numAns -Count $stale.Count)
+    }
+    $deleted = 0
+    foreach ($idx in $picked) {
+      $nm = ([string]$stale[$idx]) -replace '"', ''
+      try { & netsh.exe wlan delete profile ("name=`"$nm`"") 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { $deleted++ } } catch { }
+    }
+    if ($deleted -gt 0) {
+      $out += L ("WifiProfiles: INFO - 오래된 Wi-Fi 프로필 {0}개 삭제 완료 (이름은 화면에만 표시됨)" -f $deleted) ("WifiProfiles: INFO - Deleted {0} stale Wi-Fi profile(s) (names shown on screen only)" -f $deleted)
+    }
+  }
+  return $out
+}
+
+# W3 #20: hiberfil 최소화 필요 판정 (순수 함수). 빠른 시작이 켜져 있을 때만 이득이 있다.
+function Test-HibernateReducedNeeded {
+  param([long]$HiberfilBytes, [int]$HiberbootEnabled)
+  return ($HiberfilBytes -gt 0 -and $HiberbootEnabled -eq 1)
+}
+
+function Get-HibernateFilesLines {
+  $out = @()
+  $drive = [string]$env:SystemDrive
+  if (-not $drive) { $drive = 'C:' }
+  [long]$hb = 0; [long]$pb = 0
+  try { $it = Get-Item -LiteralPath (Join-Path $drive 'hiberfil.sys') -Force -ErrorAction SilentlyContinue; if ($it) { $hb = [long]$it.Length } } catch { }
+  try { $it2 = Get-Item -LiteralPath (Join-Path $drive 'pagefile.sys') -Force -ErrorAction SilentlyContinue; if ($it2) { $pb = [long]$it2.Length } } catch { }
+  $ramGB = 0.0
+  try { $csSys = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue; if ($csSys) { $ramGB = [math]::Round($csSys.TotalPhysicalMemory / 1GB, 1) } } catch { }
+  $hbGB = [math]::Round($hb / 1GB, 2); $pbGB = [math]::Round($pb / 1GB, 2)
+  $pct = if ($ramGB -gt 0) { [math]::Round(($hbGB / $ramGB) * 100, 0) } else { 0 }
+  $out += L ("HibernateFiles: INFO - hiberfil {0}GB (RAM {1}GB의 {2}%) / pagefile {3}GB (보고만, 변경하지 않음)" -f $hbGB, $ramGB, $pct, $pbGB) ("HibernateFiles: INFO - hiberfil {0}GB ({2}% of RAM {1}GB) / pagefile {3}GB (report only)" -f $hbGB, $ramGB, $pct, $pbGB)
+
+  $boot = -1
+  try {
+    $bv = Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled' -ErrorAction SilentlyContinue
+    if ($null -ne $bv) { $boot = [int]$bv }
+  } catch { }
+
+  if (-not (Test-HibernateReducedNeeded -HiberfilBytes $hb -HiberbootEnabled $boot)) {
+    if ($hb -eq 0) {
+      $out += L 'HibernateFiles: INFO - hiberfil 없음 — 이미 최소 상태입니다' 'HibernateFiles: INFO - No hiberfil.sys - already minimal'
+    }
+    return $out
+  }
+
+  $apply = $false; $modeText = ''
+  $idleOk = $false
+  try { $idleOk = ((Get-IdleTimeSeconds) -ge 600) } catch { }
+  $always = $false
+  try { $always = [bool](Get-Cfg 'hibernateReducedAlways') } catch { }
+  if ($script:canPromptUser) {
+    Write-Host (L '  [안내] hiberfil을 줄이면 최대 절전 메뉴가 사라집니다(빠른 시작은 유지됩니다). 되돌리기는 관리자 PowerShell에서 powercfg /h /type full 입니다.' '  [Note] Reducing hiberfil removes the Hibernate menu item (Fast Startup stays). Undo with powercfg /h /type full in an admin shell.')
+    $ans = ''
+    try { $ans = Read-Host (L 'hiberfil을 줄이시겠습니까? [Y/N]' 'Reduce hiberfil? [Y/N]') } catch { }
+    if ($ans -match '^(y|yes|예|ㅇ|1)$') { $apply = $true; $modeText = L '대화형 Y' 'interactive Y' }
+  } elseif ($always -and $idleOk) {
+    $apply = $true; $modeText = L '항상 허용 + 유휴 10분 이상' 'always allowed + idle 10m+'
+  }
+
+  if ($apply) {
+    $rc = -1
+    try { & powercfg.exe /h /type reduced 2>&1 | Out-Null; $rc = $LASTEXITCODE } catch { $rc = -1 }
+    if ($rc -eq 0) {
+      $out += L ("HibernateFiles: INFO - hiberfil 최소화 적용 ({0}) — 최대 절전을 쓰지 않는 대신 빠른 시작 파일이 줄었습니다" -f $modeText) ("HibernateFiles: INFO - hiberfil reduced ({0}) - Hibernate menu removed, Fast Startup kept" -f $modeText)
+    } else {
+      $out += L 'HibernateFiles: WARN - hiberfil 최소화 실패 — 관리자 권한이 필요합니다 (관리자 PowerShell에서 powercfg /h /type reduced)' 'HibernateFiles: WARN - Reduce failed - admin rights needed (run powercfg /h /type reduced as admin)'
+    }
+  } else {
+    $out += L 'HibernateFiles: INFO - hiberfil 최소화 가능 — 대화형 Y, 또는 hibernateReducedAlways=true + 유휴 10분 이상에서만 적용합니다' 'HibernateFiles: INFO - Can be reduced - only on interactive Y, or hibernateReducedAlways=true with 10m+ idle'
+  }
+  return $out
+}
+
+# W3 #22: 시작 프로그램 항목 해시 (순수 함수). 이름·경로 정규화 후 앞 16자만 쓴다.
+function Get-AutorunHash {
+  param([AllowNull()][AllowEmptyString()][string]$Text)
+  $t = ([string]$Text).Trim().ToLowerInvariant()
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($t)
+    return ([BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()).Substring(0, 16)
+  } finally { $sha.Dispose() }
+}
+
 # W1 #1: 0xC000000D 는 "잘못된 파라미터"라는 범용 NTSTATUS 다. 코드 단독으로 원인을 단정하지 않는다.
 #   UPDATEFAIL 블록에서 이 코드가 보이면 아래 진단 안내를 출력한다(읽기 전용 / 복구 명령 실행 없음).
 #   동반 이벤트(41/1001/7000)의 실제 ID, 최근 KB 는 "읽을 수 있으면 실제 값"을,
 #   읽지 못하면 "직접 확인 경로"를 표시한다. 드라이버·BIOS·XMP·AVD·관리자보호는 안내만.
 function Get-C000000DContextLines {
+  param([AllowNull()][array]$CompanionEvents)
   $out = @()
   $out += L '  [0xC000000D 범용 코드 진단] STATUS_INVALID_PARAMETER — 범용 코드, 문맥 확인 필요, 단정 금지' '  [0xC000000D generic code] STATUS_INVALID_PARAMETER - generic code, check context, no single-cause conclusion'
   $out += L '  문제 정의: 잘못된 값이 함수/서비스에 전달됨. 코드 단독으로 원인을 단정할 수 없습니다(하드코드 금지, 빌드별 확인).' '  Definition: an invalid parameter was passed to a service or function. The code alone cannot prove a cause (no hardcoding; verify per build).'
 
   # ① 동반 이벤트 — System 로그 41/1001/7000 중 0xc000000d 가 적힌 것의 실제 ID
+  #   v1.20.0 최적화: 호출부가 이미 조회한 이벤트가 있으면 그대로 재사용한다(중복 조회 방지).
   $compIds = @()
-  try {
-    $compIds = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 41, 1001, 7000 } -MaxEvents 20 -ErrorAction SilentlyContinue |
-                 Where-Object { [string]$_.Message -match '(?i)0xc000000d' } |
-                 ForEach-Object { [int]$_.Id } | Sort-Object -Unique)
-  } catch { }
+  $evSource = $CompanionEvents
+  if ($null -eq $evSource) {
+    try {
+      $evSource = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 41, 1001, 7000 } -MaxEvents 20 -ErrorAction SilentlyContinue |
+                     Where-Object { [string]$_.Message -match '(?i)0xc000000d' })
+    } catch { $evSource = @() }
+  }
+  if ($evSource) { $compIds = @($evSource | ForEach-Object { [int]$_.Id } | Sort-Object -Unique) }
   if ($compIds.Count -gt 0) {
     $out += (L '  ① 동반 이벤트: System 로그에서 0xC000000D 와 함께 기록된 이벤트 ID = {0} (41=전원/커널, 1001=드라이버/메모리, 7000=서비스)' '  ① Companion events: event IDs recorded with 0xC000000D in the System log = {0} (41=power/kernel, 1001=driver/memory, 7000=service)') -f ($compIds -join '/')
   } else {
@@ -558,7 +765,7 @@ function Get-C000000DContextLines {
   # ② 직전 변경 이력 — 최근 설치 KB(실제 값) + 키트가 못 읽는 변경은 안내
   $kbLine = ''
   try {
-    $kbs = @(Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 5)
+    $kbs = @(Get-HotFixCached | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 5)
     if ($kbs.Count -gt 0) { $kbLine = (@($kbs | ForEach-Object { '{0}({1:yyyy-MM-dd})' -f $_.HotFixID, $_.InstalledOn }) -join ', ') }
   } catch { }
   if ($kbLine) {
@@ -692,6 +899,39 @@ if ($SelfTestUpdateGroup) {
   }
   Write-Output "SelfTestUpdateGroup: fail=$ugFail"
   if ($ugFail -gt 0) { exit 1 }
+  exit 0
+}
+
+if ($SelfTestW3) {
+  $w3Fail = 0
+  foreach ($c in @(
+      @{ Id = 1074; Need = 'requested' },
+      @{ Id = 6006; Need = 'clean' },
+      @{ Id = 6008; Need = 'unexpected' },
+      @{ Id = 9999; Need = 'other' }
+    )) {
+    $got = Get-ShutdownCauseType -Id $c.Id
+    if ($got -eq $c.Need) { Write-Output "OK: shutdown $($c.Id) -> $got" } else { Write-Output "FAIL: shutdown $($c.Id) -> $got"; $w3Fail++ }
+  }
+  $stBytes = New-Object byte[] 16
+  foreach ($pair in @(@(0, 2026), @(2, 6), @(6, 1), @(8, 12), @(10, 30), @(12, 0))) {
+    [Array]::Copy([BitConverter]::GetBytes([uint16]$pair[1]), 0, $stBytes, [int]$pair[0], 2)
+  }
+  $st = ConvertFrom-SystemTimeBytes -Bytes $stBytes
+  if ($st -and $st.Year -eq 2026 -and $st.Month -eq 6 -and $st.Day -eq 1 -and $st.Hour -eq 12) { Write-Output "OK: systemtime -> $($st.ToString('yyyy-MM-dd HH:mm'))" } else { Write-Output "FAIL: systemtime -> $st"; $w3Fail++ }
+  $nowRef = [datetime]'2026-12-12'
+  if ((Test-WifiProfileStale -LastConnected $st -Now $nowRef) -eq $false) { Write-Output 'OK: wifi recent not stale' } else { Write-Output 'FAIL: wifi recent stale'; $w3Fail++ }
+  if ((Test-WifiProfileStale -LastConnected ([datetime]'2020-01-01') -Now $nowRef) -eq $true) { Write-Output 'OK: wifi old stale' } else { Write-Output 'FAIL: wifi old not stale'; $w3Fail++ }
+  if ((Test-WifiProfileStale -LastConnected $null -Now $nowRef) -eq $false) { Write-Output 'OK: wifi unknown not stale' } else { Write-Output 'FAIL: wifi unknown stale'; $w3Fail++ }
+  $h1 = Get-AutorunHash -Text 'App|HKLM|C:\app.exe'
+  $h2 = Get-AutorunHash -Text '  app|hklm|c:\app.exe '
+  if ($h1 -eq $h2 -and $h1.Length -eq 16) { Write-Output "OK: autorun hash normalized $h1" } else { Write-Output "FAIL: autorun hash $h1 != $h2"; $w3Fail++ }
+  if ($h1 -ne (Get-AutorunHash -Text 'Other|HKLM|C:\x.exe')) { Write-Output 'OK: autorun hash differs' } else { Write-Output 'FAIL: autorun hash same'; $w3Fail++ }
+  if ((Test-HibernateReducedNeeded -HiberfilBytes 100 -HiberbootEnabled 1)) { Write-Output 'OK: hibernate needed' } else { Write-Output 'FAIL: hibernate needed'; $w3Fail++ }
+  if (-not (Test-HibernateReducedNeeded -HiberfilBytes 100 -HiberbootEnabled 0)) { Write-Output 'OK: hibernate no-fastboot skip' } else { Write-Output 'FAIL: hibernate no-fastboot'; $w3Fail++ }
+  if (-not (Test-HibernateReducedNeeded -HiberfilBytes 0 -HiberbootEnabled 1)) { Write-Output 'OK: hibernate absent skip' } else { Write-Output 'FAIL: hibernate absent'; $w3Fail++ }
+  Write-Output "SelfTestW3: fail=$w3Fail"
+  if ($w3Fail -gt 0) { exit 1 }
   exit 0
 }
 
@@ -936,6 +1176,9 @@ $defaults = @{
   coreServicesAlwaysEnable = $false   # 업데이트 핵심 4개 서비스를 언제나 켜기 (A 선택 시 저장)
   werTempAutoDelete        = $false   # WER 덤프 포함 임시 파일 항상 삭제 (A 선택 시 저장)
   searchResidueAutoDelete  = $false   # 삭제 찌꺼기(깨진 바로가기 등) 항상 삭제 (A 선택 시 저장)
+  # --- v1.20.0 (W3): 항목별 설정 (전역 A/X 와 분리) ---
+  wifiProfileCleanupDisabled = $false # Wi-Fi 오래된 프로필 정리 질문 끄기 (항목 X 선택 시 저장)
+  hibernateReducedAlways     = $false # hiberfil 최소화 항상 허용 — 유휴 10분 이상에서만 적용
   # --- v1.18.1: A=전체 즉시 삭제 / X=삭제 기능 영구 끔 (전역) ---
   #   A 를 한 번 누르면 휴지통·임시파일·캐시 등 모든 종류를 다시 묻지 않고 지운다(예약 실행 포함).
   #   X 를 누르면 삭제 확인 창도, 삭제 자체도 더 이상 뜨지 않는다. 재개는 -EnableDelete 또는 config 수동 변경.
@@ -987,6 +1230,7 @@ function Assert-ConfigSchema {
              'oldDriverCleanup','oldDriverCheckDays',
               'tempAutoDelete','browserCacheAutoDelete','recycleAutoDelete','autoFeedback','explainMode',
               'coreServicesAlwaysEnable','werTempAutoDelete','searchResidueAutoDelete','deleteAlways','deleteDisabled',
+              'wifiProfileCleanupDisabled','hibernateReducedAlways',
              'adBlockEnabled','adBlockCategories','adBlockExtraDomains','adBlockAllowDomains','adBlockMaxDomains',
              'adDnsEnabled','adDnsServers')
   $types = @{ diskThresholdGB = [int]; tempDirs = [string[]]; servicesToCheck = [string[]]; restartServices = [string[]]; criticalServices = [string[]];
@@ -1001,6 +1245,7 @@ function Assert-ConfigSchema {
               tempAutoDelete = [bool]; browserCacheAutoDelete = [bool]; recycleAutoDelete = [bool];
               coreServicesAlwaysEnable = [bool]; werTempAutoDelete = [bool]; searchResidueAutoDelete = [bool];
                deleteAlways = [bool]; deleteDisabled = [bool];
+              wifiProfileCleanupDisabled = [bool]; hibernateReducedAlways = [bool];
               adBlockEnabled = [bool]; adBlockCategories = [string[]]; adBlockExtraDomains = [string[]]; adBlockAllowDomains = [string[]]; adBlockMaxDomains = [int];
               adDnsEnabled = [bool]; adDnsServers = [string[]] }
   foreach ($prop in $cfg.PSObject.Properties) {
@@ -2165,39 +2410,8 @@ function Update-ConfigWingetDisabled {
 }
 
 # PSWindowsUpdate 모듈이 없으면 설치 (check 모드에서만 사용자 동의)
-function Ensure-PSWindowsUpdateModule {
-  if (-not (Get-Module -ListAvailable -Name PSWindowsUpdate)) {
-    if ($Mode -ne 'check') { return }
-    try {
-      if (-not (Get-Command Install-Module -ErrorAction SilentlyContinue)) { return }
-      # 종량제 네트워크 감지: 데이터 절약 모드면 설치 스킵
-      try {
-        $metered = Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.Metered -gt 1 }
-        if ($metered) { Write-LogEntry "PSWindowsUpdate: SKIP - Metered network detected, skipping download"; return }
-      } catch { }
-      do { try { $resp = (Read-Host "PSWindowsUpdate 모듈이 필요합니다. 설치하시겠습니까? Y/N").ToUpper() } catch { $resp = $null } } while ($resp -notin @('Y','N'))
-      if ($resp -ne 'Y') { return }
-      $null = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
-      Install-PackageProvider -Name NuGet -Force -ForceBootstrap -ErrorAction SilentlyContinue | Out-Null
-      # 게시자 서명 검증을 유지한다(외부 PSGallery 모듈을 -SkipPublisherCheck 로 설치하지 않는다).
-      # 실패하면 아래 catch 가 로그에 남기고, 기능은 건너뛴다(필수 기능 아님).
-      Install-Module -Name PSWindowsUpdate -Force -Scope CurrentUser -AllowClobber -ErrorAction SilentlyContinue
-    } catch { Write-LogEntry "PSWindowsUpdate: FAIL - Install failed: $_" }
-  }
-}
-
-# Gigabyte/Aorus/펌웨어/BIOS 등 문제성 드라이버 업데이트 숨김
-function Hide-ProblematicDriverUpdates {
-  $keywords = @('Gigabyte', 'Aorus', 'Firmware', 'BIOS', 'UEFI', 'Chipset')
-  if (-not (Get-Module -ListAvailable -Name PSWindowsUpdate)) { return }
-  try {
-    Import-Module PSWindowsUpdate -Force -ErrorAction Stop
-    $drivers = Get-WindowsUpdate -Category 'Drivers' -ErrorAction SilentlyContinue
-    if (-not $drivers) { return }
-    $toHide = $drivers | Where-Object { $_.Title -match ($keywords -join '|') }
-    foreach ($update in $toHide) { $update | Hide-WindowsUpdate -ErrorAction SilentlyContinue }
-  } catch { Write-LogEntry "DriverHide: FAIL - Failed to hide problematic drivers: $_" }
-}
+# v1.20.0 정리: Ensure-PSWindowsUpdateModule/Hide-ProblematicDriverUpdates 는 호출 0회(죽은 코드)라 제거.
+#   PSWindowsUpdate 모듈 설치·드라이버 숨김은 키트 기능이 아니며, 모듈 없음이 점검 실패를 만들지 않는다.
 
 # 2026-11-09: 대화형 설정 프롬프트(Invoke-SetupPrompts) 제거.
 #   구버전은 첫 실행 때 Read-Host 로 "스케줄러에 등록할까요?" 를 물었지만, 이제 설치는
@@ -2216,11 +2430,28 @@ if (-not $isAdmin) {
   $selfPath = if (-not [string]::IsNullOrWhiteSpace($PSCommandPath)) { $PSCommandPath } else { $MyInvocation.MyCommand.Definition }
   if ($selfPath -match '\.ps1$') {
     Write-Host 'ADMIN: INFO - If elevation fails, run "Set-ExecutionPolicy RemoteSigned -Scope CurrentUser" first.'
-    $elevArgs = Join-CliArgs @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', $selfPath, '-Mode', $Mode)
+    # v1.20.0 버그수정: 상승 후에도 원래 인자를 그대로 넘긴다(기존에는 -Mode 만 넘겨
+    #   PromptForDelete·SkipCadence·ReportTo·콘솔 플래그가 사라졌다).
+    $elevList = @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', $selfPath, '-Mode', $Mode)
+    if ($ExeDir) { $elevList += @('-ExeDir', $ExeDir) }
+    if ($PromptForDelete) { $elevList += '-PromptForDelete' }
+    if ($SkipCadence) { $elevList += '-SkipCadence' }
+    if ($NoHideConsole) { $elevList += '-NoHideConsole' }
+    if ($HideConsole) { $elevList += '-HideConsole' }
+    if ($ReportTo) { $elevList += @('-ReportTo', $ReportTo) }
+    if ($EnableDelete) { $elevList += '-EnableDelete' }
+    $elevArgs = Join-CliArgs $elevList
     Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -ArgumentList $elevArgs
   } else {
-    # 컴파일된 EXE 로 감싼 배포 형식 대비: 자기 실행 파일 경로만 넘긴다.
-    Start-Process -FilePath $selfPath -Verb RunAs -ArgumentList (Join-CliArgs @('-Mode', $Mode))
+    # 컴파일된 EXE 로 감싼 배포 형식 대비: 자기 실행 파일 경로만 넘긴다(인자는 동일하게 유지).
+    $exeList = @('-Mode', $Mode)
+    if ($PromptForDelete) { $exeList += '-PromptForDelete' }
+    if ($SkipCadence) { $exeList += '-SkipCadence' }
+    if ($NoHideConsole) { $exeList += '-NoHideConsole' }
+    if ($HideConsole) { $exeList += '-HideConsole' }
+    if ($ReportTo) { $exeList += @('-ReportTo', $ReportTo) }
+    if ($EnableDelete) { $exeList += '-EnableDelete' }
+    Start-Process -FilePath $selfPath -Verb RunAs -ArgumentList (Join-CliArgs $exeList)
   }
   exit 0
 }
@@ -2648,43 +2879,7 @@ function Invoke-NativeWithSpinner {
 }
 
 # 여러 네이티브 명령어를 병렬 실행 (결합 스피너)
-function Invoke-NativeParallel {
-  param([array]$Commands, [int]$TimeoutMs = 300000)
-  $enc = $script:oemEncoding
-  $procs = @()
-  foreach ($cmd in $Commands) {
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $cmd.FilePath; $psi.Arguments = $cmd.Arguments
-    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = $enc; $psi.StandardErrorEncoding = $enc; $psi.CreateNoWindow = $true
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $procs += @{ Process = $p; OutTask = $p.StandardOutput.ReadToEndAsync(); ErrTask = $p.StandardError.ReadToEndAsync(); Label = $cmd.Label; Name = $cmd.Name }
-  }
-  $spinner = '|/-\'; $i = 0; $started = Get-Date
-  $remaining = { $procs | Where-Object { -not $_.Process.HasExited } }
-  $spinnerLine = -1
-  if (-not [Console]::IsOutputRedirected) {
-    try { $spinnerLine = [Console]::CursorTop } catch { $spinnerLine = -1 }
-  }
-  while (@(& $remaining).Count -gt 0) {
-    if ($spinnerLine -ge 0) {
-      $labels = @(& $remaining | ForEach-Object { $_.Label }) -join ', '
-      try { [Console]::SetCursorPosition(0, $spinnerLine); Write-Host "  [$labels] ing$($spinner[$i % $spinner.Length])   " -NoNewline } catch { Write-Host -NoNewline "`r  [$labels] ing$($spinner[$i % $spinner.Length])   " }
-    }
-    Start-Sleep -Milliseconds 200
-    if (((Get-Date) - $started).TotalMilliseconds -gt $TimeoutMs) { $procs | Where-Object { -not $_.Process.HasExited } | ForEach-Object { $_.Process.Kill() }; break }
-    $i++
-  }
-  $results = @{}
-  foreach ($p in $procs) {
-    $p.Process.WaitForExit()
-    $out = $p.OutTask.Result; $err = $p.ErrTask.Result
-    $results[$p.Name] = @{ Output = if ($err) { $out + "`r`n" + $err } else { $out }; ExitCode = $p.Process.ExitCode }
-    $p.Process.Dispose()
-  }
-  if ($spinnerLine -ge 0) { try { [Console]::SetCursorPosition(0, $spinnerLine); Write-Host '                                            ' -NoNewline } catch { Write-Host -NoNewline "`r                                            " } }
-  return $results
-}
+# v1.20.0 정리: Invoke-NativeParallel 은 호출 0회(죽은 코드)라 제거. 실제 병렬 실행은 SFC 구간이 담당한다.
 
 $allPass = $true                  # 전체 통과 여부
 $failureReasons = @()             # 실패 사유 목록
@@ -4710,34 +4905,60 @@ if ($cacheInfo.Count -eq 0) {
   }
 }
 
+# --- Wi-Fi 프로필 [#16] ---
+Write-ProgressBar "WifiProfiles"
+Write-TestHeader "[WifiProfiles] 저장된 Wi-Fi 프로필 개수와 1년 미연결 프로필을 확인합니다(이름은 화면만)."
+try {
+  foreach ($wl in @(Get-WifiProfileLines)) { Write-LogEntry $wl }
+} catch {
+  Write-LogEntry "WifiProfiles: SKIP - Wi-Fi 프로필 확인 실패: $($_.Exception.Message)"
+}
+
+# --- 절전 파일 [#20] ---
+Write-ProgressBar "HibernateFiles"
+Write-TestHeader "[HibernateFiles] hiberfil/pagefile 크기를 확인하고, 필요하면 줄일지 묻습니다."
+try {
+  foreach ($hl in @(Get-HibernateFilesLines)) { Write-LogEntry $hl }
+} catch {
+  Write-LogEntry "HibernateFiles: SKIP - 절전 파일 확인 실패: $($_.Exception.Message)"
+}
+
 # --- 윈도우 시작 프로그램 개수 확인 ---
 Write-ProgressBar "Startup"
 Write-TestHeader "[Startup] 시작 프로그램을 이전 실행과 비교해 새로 추가된 항목만 보고합니다."
 try {
   # 기존: 15개 초과면 매 실행 WARN + FAIL 사유 → 25개가 고정값이라 영구 노이즈였음.
   # 변경: 기준선(startup-baseline.json) 대비 "신규 항목"만 경고. 개수는 정보로만 기록.
-  $startupItems = Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue
-  $names = @($startupItems | ForEach-Object { "$($_.Name) [$($_.Location)]" } | Sort-Object -Unique)
-  $startupCount = $names.Count
+  $startupItems = @(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue)
+  $itemKeys = @($startupItems | ForEach-Object { "$($_.Name)|$($_.Location)|$($_.Command)" } | Sort-Object -Unique)
+  $hashes = @($itemKeys | ForEach-Object { Get-AutorunHash -Text $_ })
+  $startupCount = $itemKeys.Count
   $baselinePath = Join-Path $scriptRoot 'startup-baseline.json'
   $baseline = Get-JsonState $baselinePath
-  $prevNames = @()
-  if ($baseline.ContainsKey('items')) { $prevNames = @($baseline['items']) }
-  if ($prevNames.Count -eq 0) {
-    Write-LogEntry "Startup: PASS - ${startupCount}개 (기준선 저장: 다음 실행부터 신규 항목만 경고)"
+  $prevHashes = @()
+  if ($baseline.ContainsKey('hashes')) { $prevHashes = @($baseline['hashes'] | ForEach-Object { [string]$_ }) }
+  if ($prevHashes.Count -eq 0) {
+    # 첫 실행 또는 구 평문 기준선(items) → v1.20.0 해시 기준으로 전환하며 이름을 저장하지 않는다.
+    Write-LogEntry "Startup: PASS - ${startupCount}개 (해시 기준선 저장: 다음 실행부터 신규 항목만 경고)"
   } else {
-    $newItems = @($names | Where-Object { $prevNames -notcontains $_ })
-    if ($newItems.Count -gt 0) {
-      $preview = ($newItems | Select-Object -First 5) -join ', '
-      # 새 프로그램 설치는 "고장"이 아니므로 FAIL 사유로 올리지 않는다(컴맹 사용자에게 겁을 주지 않기).
-      #   → WARN 로그 + 권고만. 기준선은 아래에서 갱신되므로 1회만 보고된다.
-      Write-LogEntry "Startup: WARN - 신규 시작 프로그램 $($newItems.Count)개 (총 ${startupCount}개): $preview"
-      foreach ($n in $newItems) { $recommendations += "[Startup] 새 항목 확인/비활성화 검토: $n" }
+    $newHashes = @($hashes | Where-Object { $prevHashes -notcontains $_ })
+    if ($newHashes.Count -gt 0) {
+      # 이름은 대화형 화면에만 표시한다(로그·결과 파일에는 개수만). 새 프로그램 설치는 FAIL 이 아니다.
+      Write-LogEntry "Startup: WARN - 신규 시작 프로그램 $($newHashes.Count)개 (총 ${startupCount}개) — 이름은 점검 화면에서 확인"
+      $recommendations += "[Startup] 새 시작 프로그램 $($newHashes.Count)개 확인/비활성화 검토 (이름은 실행 화면에서 확인)"
+      if ($script:canPromptUser) {
+        foreach ($si in $startupItems) {
+          $key = "$($si.Name)|$($si.Location)|$($si.Command)"
+          if ($newHashes -contains (Get-AutorunHash -Text $key)) {
+            Write-Host ("  [신규 시작 프로그램] {0} [{1}]" -f $si.Name, $si.Location)
+          }
+        }
+      }
     } else {
       Write-LogEntry "Startup: PASS - ${startupCount}개 (기준선 대비 신규 없음)"
     }
   }
-  Save-JsonState $baselinePath @{ items = $names; updated = (Get-Date).ToString('o') }
+  Save-JsonState $baselinePath @{ hashes = $hashes; count = $startupCount; version = 2; updated = (Get-Date).ToString('o') }
 } catch {
   Write-LogEntry "Startup: SKIP - Unable to check startup programs: $_"
 }
@@ -4851,6 +5072,27 @@ try {
   if ($defragInfo -and $defragInfo.LastRunTime -and $defragInfo.LastRunTime.Year -gt 2000) {
     $lastDefrag = $defragInfo.LastRunTime.ToString('yyyy-MM-dd HH:mm')
   }
+  # W3 #19 (흡수): SSD 조각모음 해제는 하지 않는다 — ScheduledDefrag 는 SSD ReTrim 실행체라
+  #   끄면 TRIM 이 멈춘다. 매체 구성과 TRIM 상태만 보고하고, 꺼져 있으면 안내만 남긴다.
+  try {
+    $ssdCount = 0; $hddCount = 0; $mediaSeen = $false
+    try {
+      foreach ($pd in @(Get-PhysicalDisk -ErrorAction SilentlyContinue)) {
+        $mediaSeen = $true
+        if ($pd.MediaType -eq 'SSD') { $ssdCount++ } elseif ($pd.MediaType -eq 'HDD') { $hddCount++ }
+      }
+    } catch { }
+    $trimTxt = ''
+    try { $trimTxt = (& fsutil.exe behavior query DisableDeleteNotify 2>&1 | Out-String) } catch { }
+    $trimOff = ($trimTxt -match 'DisableDeleteNotify\s*=\s*1')
+    if ($mediaSeen) {
+      $trimState = if ($trimOff) { L '꺼짐' 'off' } else { L '켜짐' 'on' }
+      Write-LogEntry (L ("Defrag: INFO - 디스크 매체 SSD {0}개/HDD {1}개, TRIM {2} (최적화는 ScheduledDefrag가 매체별로 담당)" -f $ssdCount, $hddCount, $trimState) ("Defrag: INFO - Media SSD {0}/HDD {1}, TRIM {2} (ScheduledDefrag optimizes per media type)" -f $ssdCount, $hddCount, $trimState))
+      if ($trimOff) {
+        $recommendations += "[Defrag] TRIM이 꺼져 있습니다 — 관리자 PowerShell에서 'fsutil behavior set DisableDeleteNotify 0' 확인"
+      }
+    }
+  } catch { }
   if ($defragTask.State -ne 'Disabled') {
     Write-LogEntry "Defrag: PASS - ScheduledDefrag=$($defragTask.State), 마지막 실행 $lastDefrag, defragsvc=$svcStart (실행은 자동 유지보수 창)"
   } else {
@@ -5559,7 +5801,9 @@ try {
   $perfLog = 'Microsoft-Windows-Diagnostics-Performance/Operational'
   $lookback = [int](Get-Cfg 'eventLookbackDays')
   $perfCutoff = (Get-Date).AddDays(-$lookback)
-  $bootEvts = @(Get-WinEvent -LogName $perfLog -MaxEvents 300 -ErrorAction SilentlyContinue |
+  # 최적화(v1.20.0): 성능 로그는 1회만 조회해 100(부팅)/101(지연)에 재사용한다.
+  $perfAllEvts = @(Get-WinEvent -LogName $perfLog -MaxEvents 300 -ErrorAction SilentlyContinue)
+  $bootEvts = @($perfAllEvts |
     Where-Object { $_.Id -eq 100 -and $_.TimeCreated -ge $perfCutoff } |
     Select-Object -First 5)
 
@@ -5592,7 +5836,7 @@ try {
     }
 
     # 부팅을 지연시킨 상위 요인 (이벤트 101)
-    $delayEvts = @(Get-WinEvent -LogName $perfLog -MaxEvents 300 -ErrorAction SilentlyContinue |
+    $delayEvts = @($perfAllEvts |
       Where-Object { $_.Id -eq 101 -and $_.TimeCreated -ge $perfCutoff })
     if ($delayEvts.Count -gt 0) {
       $delayMap = @{}
@@ -5735,7 +5979,7 @@ try {
 
   # 마지막 누적 업데이트 설치일 (패치가 오래 끊긴 머신인지)
   try {
-    $lastHf = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } |
+    $lastHf = Get-HotFixCached | Where-Object { $_.InstalledOn } |
       Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($lastHf) {
       $hfDays = [int]((Get-Date) - $lastHf.InstalledOn).TotalDays
@@ -5881,6 +6125,7 @@ try {
       # W1 #1: 0xC000000D 는 범용 NTSTATUS 다. WU 이벤트 코드로 보이거나 System 로그(41/1001/7000)에
       #   같이 적혀 있으면 "단정 금지 + 3가지 확인 + 원인별 경로" 안내를 출력한다. 자동 복구는 절대 없다.
       $hasC000000D = (@($ufUniq | Where-Object { "$_" -match '(?i)c000000d' }).Count -gt 0)
+      $c000Evts = $null
       if (-not $hasC000000D) {
         try {
           $c000Evts = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 41, 1001, 7000 } -MaxEvents 20 -ErrorAction SilentlyContinue |
@@ -5889,7 +6134,7 @@ try {
         } catch { }
       }
       if ($hasC000000D) {
-        foreach ($cl in @(Get-C000000DContextLines)) {
+        foreach ($cl in @(Get-C000000DContextLines -CompanionEvents $c000Evts)) {
           Write-Host $cl
           try { Add-Content -Path $logPath -Value $cl -Encoding UTF8 } catch { }
         }
@@ -5934,6 +6179,13 @@ try {
     foreach ($rpl in @(Get-RestorePointReport)) { Write-LogEntry $rpl }
   } catch {
     Write-LogEntry "RESTOREPOINT: SKIP - 복원 지점 상태 확인 실패: $($_.Exception.Message)"
+  }
+
+  # W3 #15: 종료·재시작 원인 유형 (이벤트 ID만 집계 — 계정·경로·본문 미기록).
+  try {
+    foreach ($scl in @(Get-ShutdownCauseLines)) { Write-LogEntry $scl }
+  } catch {
+    Write-LogEntry "ShutdownCause: SKIP - 종료 원인 확인 실패: $($_.Exception.Message)"
   }
 } catch {
   Write-LogEntry "Updates: SKIP - 확인 실패: $($_.Exception.Message)"
@@ -6210,7 +6462,7 @@ try {
     $healContent = Get-Content -LiteralPath $healLog -Raw -ErrorAction SilentlyContinue
     if ($healContent -match '(?i)Windows Update .*winget.*failed') { Update-ConfigWingetDisabled; Write-LogEntry 'AutoHeal: CHANGE - winget 자동 업데이트 비활성화 완료' }
   }
-  Ensure-PSWindowsUpdateModule
+  # (v1.20.0: Ensure-PSWindowsUpdateModule 호출 제거 — 유일한 용도였던 드라이버 숨김이 이미 제거됨)
   # Hide-ProblematicDriverUpdates 호출 제거(2026-11-05):
   #   - 'Chipset/Firmware/BIOS' 키워드로 드라이버 업데이트를 숨겨, 실제로 필요한 칩셋/Wi-Fi 수정을 차단할 수 있음
   #   - Get-WindowsUpdate 는 네트워크 조회로 30~120초 소요(Auto-Heal 소요시간의 큰 부분)

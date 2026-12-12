@@ -232,6 +232,10 @@ function Invoke-Publish([string]$v) {
     Fail ("릴리스 노트 파일이 필요합니다: -NotesFile <path> (현재: {0})" -f $NotesFile); return
   }
   $ghArgs = @('release', 'create', $tag, $zip, $sum, '--repo', $repo, '--title', ("Auto Maintenance " + $tag), '--notes-file', $NotesFile)
+  # 태그는 현재 HEAD 커밋을 가리켜야 한다(기본 브랜치 HEAD 가 아닐 수 있음 — 기능 브랜치 작업).
+  $headSha = ''
+  try { $headSha = (git -C (Split-Path -Parent $root) rev-parse HEAD) } catch { }
+  if ($headSha) { $ghArgs += @('--target', $headSha) }
   if ($Channel -eq 'rc') { $ghArgs += '--prerelease' } else { $ghArgs += '--latest' }
   Say ("공개 실행: gh {0}" -f ($ghArgs -join ' '))
   $out = & gh @ghArgs 2>&1
@@ -246,7 +250,7 @@ function Invoke-InstallLocal([string]$v) {
   if (-not (Test-Path -LiteralPath $manifestPath)) { Fail ("매니페스트 없음: {0}" -f $tag); return }
   $m = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
   $zip = Join-Path $prebuilt $m.zip
-  $target = 'H:\AutoMaintenance_' + $m.version + '_' + $tag
+  $target = 'H:\AutoMaintenance_v' + $m.version
   if (Test-Path -LiteralPath $target) { Fail ("설치 폴더가 이미 있습니다(덮어쓰기 금지): {0}" -f $target); return }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [IO.Compression.ZipFile]::ExtractToDirectory($zip, $target)
