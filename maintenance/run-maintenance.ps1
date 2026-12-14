@@ -118,7 +118,8 @@ if ($Force) {
   $sinceText = if ($lastRun -eq [DateTime]::MinValue) { 'no previous run' } else { ('{0}h since last run' -f [math]::Round($elapsedHours, 2)) }
   Write-RunnerLog ("Force run requested - ignoring cadence ($sinceText)")
 } else {
-  Write-RunnerLog ("Cadence OK ({0}h since last run) - delegating to maintenance.ps1 -Mode scheduled" -f [math]::Round($elapsedHours, 2))
+  $sinceText = if ($lastRun -eq [DateTime]::MinValue) { 'no previous run' } else { ('{0}h since last run' -f [math]::Round($elapsedHours, 2)) }
+  Write-RunnerLog ("Cadence OK ({0}) - delegating to maintenance.ps1 -Mode scheduled" -f $sinceText)
 }
 
 if (-not (Test-Path -LiteralPath $psPath)) { Write-RunnerLog "ERROR script not found: $psPath"; exit 1 }
@@ -170,8 +171,20 @@ if (Test-Path -LiteralPath $updateCommon) {
             $cliArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $updater)
             if ($choice -eq 'preview') { $cliArgs += '-Preview' }
             $updArgs = Join-CliArgs $cliArgs
-            Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $updArgs | Out-Null
-            Write-RunnerLog "$choice launched: $updater (ending this maintenance run)"
+            $psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            if ($choice -eq 'update') {
+              # v1.21.0 수정: 상승은 여기서 한 번만 하고, 끝나기를 기다려 결과를 runner 로그에 남긴다.
+              #   (기존 동작은 비상승 실행 후 업데이터가 다시 UAC 를 띄우며 즉시 종료해 성공/실패가 남지 않았다)
+              try {
+                $updProc = Start-Process -FilePath $psExe -ArgumentList $updArgs -Verb RunAs -Wait -PassThru
+                Write-RunnerLog "update finished: exit=$($updProc.ExitCode)"
+              } catch {
+                Write-RunnerLog "WARN update launch cancelled: $($_.Exception.Message)"
+              }
+            } else {
+              Start-Process -FilePath $psExe -ArgumentList $updArgs | Out-Null
+              Write-RunnerLog "$choice launched: $updater (ending this maintenance run)"
+            }
             exit 0
           }
           Write-RunnerLog 'WARN updater script not found - continuing maintenance'

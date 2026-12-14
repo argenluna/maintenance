@@ -140,6 +140,7 @@ function Invoke-Build([string]$v) {
     Copy-Item -LiteralPath $src -Destination $dst -Force
   }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
+  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
   [void][IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
   Remove-Item -LiteralPath $staging -Recurse -Force
 

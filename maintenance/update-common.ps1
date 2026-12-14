@@ -81,6 +81,7 @@ function Test-TrustedReleaseUrl {
       return ($u.AbsolutePath -match '^/argenluna/maintenance/releases/download/')
     }
     if ($hostName -eq 'objects.githubusercontent.com') { return $true }
+    if ($hostName -eq 'release-assets.githubusercontent.com') { return $true }
     return $false
   } catch { return $false }
 }

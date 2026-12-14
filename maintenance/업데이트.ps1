@@ -56,6 +56,11 @@ function Show-UpdBox {
 function Fail-Upd {
   param([string]$Text)
   Write-Host "[실패] $Text" -ForegroundColor Red
+  # v1.21.0: 대화형 실행에서도 실패 원인을 상태 파일에 남긴다(원격 진단 근거).
+  try {
+    $status = Join-Path ([Environment]::GetFolderPath('Desktop')) '자동유지보수_업데이트상태.txt'
+    [IO.File]::WriteAllText($status, ("[{0}] 실패`r`n{1}`r`n" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Text), (New-Object System.Text.UTF8Encoding($false)))
+  } catch { }
   Show-UpdBox "업데이트하지 못했습니다.`n`n$Text`n`n기존 설치는 그대로 남아 있습니다."
   if (-not $NoPause) { Read-Host 'Enter 키를 누르면 닫힙니다' }
   exit 1
@@ -67,7 +72,9 @@ if (-not (Test-UpdAdmin)) {
   if ($NoPause) { $argList += '-NoPause' }
   try {
     Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -ArgumentList (Join-CliArgs $argList) | Out-Null
-  } catch { }
+  } catch {
+    Fail-Upd '관리자 승격(UAC)이 취소되었습니다. 업데이트하려면 관리자 권한 확인이 필요합니다.'
+  }
   exit
 }
 
@@ -130,7 +137,9 @@ try {
   # 요청 전 URL 검사만으로 부족하므로 최종 응답 URL도 같은 화이트리스트로 검증한다.
   $finalZipUrl = ''
   try { if ($zipResp.BaseResponse -and $zipResp.BaseResponse.ResponseUri) { $finalZipUrl = $zipResp.BaseResponse.ResponseUri.AbsoluteUri } } catch { }
-  if (-not (Test-TrustedReleaseUrl $finalZipUrl)) { Fail-Upd '리다이렉트 후 최종 다운로드 주소가 허용되지 않은 호스트입니다.' }
+  # PS 5.1 Invoke-WebRequest 는 리다이렉트 후 최종 URL 을 비워 둔다 — 빈 경우에만 초기 주소 검증으로 대체한다.
+  if ($finalZipUrl -and -not (Test-TrustedReleaseUrl $finalZipUrl)) { Fail-Upd '리다이렉트 후 최종 다운로드 주소가 허용되지 않은 호스트입니다.' }
+  elseif (-not $finalZipUrl) { Write-Host '  (안내) 최종 리다이렉트 주소를 확인할 수 없어 처음 주소 검증으로 대신합니다.' }
 
   # 해시 검증은 이제 필수 (위에서 .sha256 없으면 중단했다).
   Write-Host '파일 무결성 검사 중...'
@@ -138,7 +147,8 @@ try {
   $hashResp = Invoke-WebRequest -Uri $hashUse -OutFile $hashPath -UseBasicParsing -TimeoutSec 60 -PassThru
   $finalHashUrl = ''
   try { if ($hashResp.BaseResponse -and $hashResp.BaseResponse.ResponseUri) { $finalHashUrl = $hashResp.BaseResponse.ResponseUri.AbsoluteUri } } catch { }
-  if (-not (Test-TrustedReleaseUrl $finalHashUrl)) { Fail-Upd '리다이렉트 후 최종 해시 파일 주소가 허용되지 않은 호스트입니다.' }
+  if ($finalHashUrl -and -not (Test-TrustedReleaseUrl $finalHashUrl)) { Fail-Upd '리다이렉트 후 최종 해시 파일 주소가 허용되지 않은 호스트입니다.' }
+  elseif (-not $finalHashUrl) { Write-Host '  (안내) 최종 리다이렉트 주소를 확인할 수 없어 처음 주소 검증으로 대신합니다.' }
   $expected = @((Get-Content -LiteralPath $hashPath -Raw) -split '\s+' | Where-Object { $_ -match '^[0-9a-fA-F]{64}$' } | Select-Object -First 1)
   $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
   if ($expected.Count -eq 0) { Fail-Upd '릴리스의 해시 파일 형식이 올바르지 않습니다.' }
@@ -294,6 +304,10 @@ try {
     Write-Host "완료. 새 버전: $labelUse / $target"
   }
   Write-Host '기존 폴더는 롤백용으로 남겨 두었습니다.'
+  try {
+    $status = Join-Path $desktop '자동유지보수_업데이트상태.txt'
+    [IO.File]::WriteAllText($status, ("[{0}] 완료`r`n새 버전: {1}`r`n설치 경로: {2}`r`n" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $labelUse, $target), (New-Object System.Text.UTF8Encoding($false)))
+  } catch { }
   if (-not $NoPause) { Read-Host 'Enter 키를 누르면 닫힙니다' }
 } catch {
   Fail-Upd $_.Exception.Message

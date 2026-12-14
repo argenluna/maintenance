@@ -48,6 +48,7 @@ function Test-TrustedUrl {
     $h = $u.Host.ToLowerInvariant()
     if ($h -eq 'github.com') { return ($u.AbsolutePath -match '^/argenluna/maintenance/releases/download/') }
     if ($h -eq 'objects.githubusercontent.com') { return $true }
+    if ($h -eq 'release-assets.githubusercontent.com') { return $true }
     return $false
   } catch { return $false }
 }
