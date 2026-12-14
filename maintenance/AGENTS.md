@@ -17,6 +17,11 @@
   + `OpenCode-Maintenance-PreVerify`(매일 23:30, 금요일 실행이 본배포 직전 검증).
   `install.ps1`은 점검 작업(매일 04:00)만 재등록하므로 업데이트·미리검증 작업은
   버전 설치에 영향 없음.
+- **주간 자동 업데이트는 설치본에 내장** (v1.20.1 긴급 수정): `install.ps1`이
+  `OpenCode-Maintenance-AutoUpdate-Weekly`(토 00:05)를 등록하고 래퍼
+  `AutoMaintenance_AutoUpdate.ps1`를 상위(버전 무관) 폴더에 둔다. 새 안정본이 나오면
+  몇 버전이 뒤처져 있어도 최신본으로 바로 자동 설치된다(중간 버전 경유 없음).
+  v1.20.0 이전 설치본은 구 업데이터 버그로 자동 점프가 안 되므로 ZIP 수동 설치가 부트스트랩이다.
 - **버전은 미리 전부 빌드해 둔다** (2026-12-05 사용자 지정). 검증은 배포 전 주에만 하고,
   토 00:00 에는 stable 또는 RC 중 하나를 올린다.
   · 빌드: `Release-Slot.ps1 -Build -Version X.Y.Z -Date YYYYMMDD [-Channel rc -Rc N]`

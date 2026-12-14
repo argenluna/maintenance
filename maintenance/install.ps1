@@ -39,6 +39,8 @@ $maint = Join-Path $sm 'maintenance.ps1'
 $runNow = Join-Path $root 'run-now.ps1'
 $uninstall = Join-Path $root 'uninstall.ps1'
 $feedback = Join-Path $root 'feedback.ps1'
+$autoUpdateSrc = Join-Path $root 'AutoMaintenance_AutoUpdate.ps1'
+$autoUpdateTask = 'OpenCode-Maintenance-AutoUpdate-Weekly'
 
 $launcher = Join-Path $root 'install.cmd'
 $taskName = 'OpenCode-Maintenance'
@@ -255,6 +257,29 @@ try {
   Write-Host (L "오류: 예약 작업 등록 실패 → $($_.Exception.Message)" "Error: failed to register scheduled task → $($_.Exception.Message)")
   Read-Host (L 'Enter 키를 누르면 닫힙니다' 'Press Enter to close')
   exit 1
+}
+
+# --- 5b. 주간 자동 업데이트 (v1.20.1 긴급 수정) ---
+#   새 안정본이 나오면 토요일 00:05에 자동으로 설치한다. 몇 버전이 뒤처져 있어도 최신본으로 바로 간다.
+#   래퍼는 버전 폴더가 바뀌어도 같은 위치(상위 폴더)에 두어 예약 작업 경로가 흔들리지 않는다.
+try {
+  $parentDir = Split-Path -Parent $root
+  $autoUpdateDst = Join-Path $parentDir 'AutoMaintenance_AutoUpdate.ps1'
+  if (Test-Path -LiteralPath $autoUpdateSrc -PathType Leaf) {
+    Copy-Item -LiteralPath $autoUpdateSrc -Destination $autoUpdateDst -Force
+    $auArgText = Join-CliArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $autoUpdateDst)
+    $auAction = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $auArgText
+    $auTrigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Saturday -At '00:05'
+    $auSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+      -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+    $auPrincipal = New-ScheduledTaskPrincipal -UserId ("{0}\{1}" -f $env:USERDOMAIN, $env:USERNAME) -LogonType Interactive -RunLevel Highest
+    Register-ScheduledTask -TaskName $autoUpdateTask -Action $auAction -Trigger $auTrigger -Settings $auSettings -Principal $auPrincipal -Force | Out-Null
+    Write-Step (L '주간 자동 업데이트 예약 등록 완료 (토요일 00:05, 새 버전이 있으면 자동 설치)' 'Weekly auto-update registered (Sat 00:05, installs new versions automatically)')
+  } else {
+    Write-Host (L '(안내) 자동 업데이트 래퍼가 없어 주간 자동 업데이트를 건너뜁니다.' '(Note) Auto-update wrapper missing; weekly auto-update skipped.')
+  }
+} catch {
+  Write-Host (L "오류: 주간 자동 업데이트 등록 실패 → $($_.Exception.Message)" "Error: weekly auto-update registration failed → $($_.Exception.Message)")
 }
 
 # --- 6. 바탕화면 바로가기 (v1.7.0: 시스템 언어에 따라 이름 결정) ---

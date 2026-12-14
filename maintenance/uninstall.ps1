@@ -245,6 +245,18 @@ if ($task) {
   Write-Host (L '  예약 작업이 이미 없습니다.' '  No scheduled task found.')
 }
 
+# --- 주간 자동 업데이트 작업도 제거 (v1.20.1~) ---
+$auTaskName = 'OpenCode-Maintenance-AutoUpdate-Weekly'
+$auTask = Get-ScheduledTask -TaskName $auTaskName -ErrorAction SilentlyContinue
+if ($auTask) {
+  try {
+    Unregister-ScheduledTask -TaskName $auTaskName -Confirm:$false -ErrorAction Stop
+    Write-Host (L "  예약 작업 제거: $auTaskName" "  Scheduled task removed: $auTaskName")
+  } catch {
+    Write-Host (L "  (경고) 예약 작업 제거 실패: $($_.Exception.Message)" "  (Warning) Failed to remove scheduled task: $($_.Exception.Message)")
+  }
+}
+
 # --- 바로가기 제거 (양쪽 언어 세트 모두) ---
 $desktop = [Environment]::GetFolderPath('Desktop')
 foreach ($lnk in $allShortcutNames) {

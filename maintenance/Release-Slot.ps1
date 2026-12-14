@@ -54,6 +54,7 @@ $packageFiles = @(
   'UPDATE_SCHEDULE.md',
   'update-common.ps1',
   'update.ps1',
+  'AutoMaintenance_AutoUpdate.ps1',
   'VERSION'
 )
 
