@@ -1,12 +1,14 @@
 {
-  "updated": "2026-12-12",
-  "note": "모든 슬롯은 미리 빌드해 두고, 배포 전 주에 검증만 한다. 토요일 00:00 에 stable 또는 RC 를 공개한다. 2026-12-14 업데이트 실행 경로 수정(최종 URL 검증·상승 대기 실행·결과 로그)을 포함해 W4/W5 재빌드 완료. W4 sha256 앞16 69497fd35c9dc667, W5 f26481eb00f401ea. v1.20.1 긴급 패치 배포됨(2026-12-14).",
+  "updated": "2026-12-19",
+  "note": "모든 슬롯은 미리 빌드해 두고, 배포 전 주에 검증만 한다. 토요일 00:00 에 stable 또는 RC 를 공개한다. W4 v1.21.0 배포 완료(2026-12-19, sha256 앞16 69497fd35c9dc667). W5 v1.22.0(f26481eb00f401ea), W7 v1.24.0(243c6208d4c389a6), W8 v1.25.0(3e909e93621c19c6) 사전 빌드 완료. W6 v1.23.0은 빈 슬롯(구현 항목 없음). W9 이후 초안 40건은 미승인이라 미구현.",
   "slots": [
     { "slot": "W1", "version": "1.18.1", "date": "20261128", "status": "배포됨" },
     { "slot": "W2", "version": "1.19.0", "date": "20261205", "status": "배포됨" },
     { "slot": "W3", "version": "1.20.0", "date": "20261212", "status": "배포됨" },
-    { "slot": "W4", "version": "1.21.0", "date": "20261219", "status": "prebuilt" },
+    { "slot": "W4", "version": "1.21.0", "date": "20261219", "status": "배포됨" },
     { "slot": "W5", "version": "1.22.0", "date": "20261226", "status": "prebuilt" },
-    { "slot": "W6", "version": "1.23.0", "date": "20270102", "status": "empty-slot" }
+    { "slot": "W6", "version": "1.23.0", "date": "20270102", "status": "empty-slot" },
+    { "slot": "W7", "version": "1.24.0", "date": "20270109", "status": "prebuilt" },
+    { "slot": "W8", "version": "1.25.0", "date": "20270116", "status": "prebuilt" }
   ]
 }

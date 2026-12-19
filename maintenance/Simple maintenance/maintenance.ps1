@@ -48,6 +48,10 @@ param(
   [switch]$SelfTestW4,
   # v1.22.0: W5 판정 함수(2회확인·백업날짜·unattend)만 가상 데이터로 검증하고 종료.
   [switch]$SelfTestW5,
+  # v1.24.0: W7 판정 함수(ClearType)만 가상 데이터로 검증하고 종료.
+  [switch]$SelfTestW7,
+  # v1.25.0: W8 판정 함수(알림 마스터·앱 알림값)만 가상 데이터로 검증하고 종료.
+  [switch]$SelfTestW8,
   # v1.18.0: 휴지통 조용 삭제(개별 확인 창 없음)만 가상 데이터로 검증하고 종료 (개발/회귀 테스트용).
   [switch]$SelfTestRecycle,
   # v1.18.1: A/Y/N/X 선택 해석과 파일별 번호 선택을 가상 데이터로 검증하고 종료.
@@ -228,6 +232,8 @@ $script:newbieExplainMap = [ordered]@{
   'EVENTLOGFULL'  = [pscustomobject]@{ No=48; Ko='기록 보관함이 꽉 참'; En='EventLogFull (log is full)'; HintKo='윈도우 기록 보관함이 꽉 차면 알려줘요. 정리 전에 먼저 백업하는 방법부터 안내해요.'; HintEn='Reports when a Windows log is full. It guides a backup-first cleanup and never clears it alone.' }
   'BACKUPSTATUS'  = [pscustomobject]@{ No=49; Ko='백업 마지막 날짜'; En='BackupStatus (last backup)'; HintKo='마지막 백업이 언제였는지 알려줘요. 오랫동안 안 됐으면 경고해요.'; HintEn='Shows when the last backup was. Warns when it is overdue.' }
   'UNATTEND'      = [pscustomobject]@{ No=50; Ko='암호가 적힌 흔적 확인'; En='Unattend (plaintext password trace)'; HintKo='암호가 파일에 그대로 적힌 흔적이 있는지 찾기만 해요. 암호 내용은 읽지 않아요.'; HintEn='Only checks whether a password was left in plain text. Password values are never read.' }
+  'CLEARTYPE'     = [pscustomobject]@{ No=51; Ko='글자 부드럽게 보기'; En='ClearType (smooth text)'; HintKo='글자 가장자리가 계단처럼 보일 때 부드럽게 다듬는 기능이 켜져 있는지 확인해요. 끌지는 묻고 나서만 해요.'; HintEn='Checks whether ClearType smooth text is on. Turning it on requires your yes.' }
+  'NOTIFICATIONS' = [pscustomobject]@{ No=52; Ko='알림 설정 확인'; En='Notifications (alert settings)'; HintKo='알림이 아예 꺼져 있거나 잠금 화면에 그대로 보이는지 확인해요. 앱 이름은 결과 파일에 적지 않아요.'; HintEn='Checks whether notifications are off or visible on the lock screen. App names never reach result files.' }
   'REBOOT'       = [pscustomobject]@{ No=0;  Ko='재부팅 대기 상태'; En='Pending reboot'; HintKo='파일 교체를 위해 재부팅이 필요하다는 뜻입니다. 재부팅하면 일부 검사 결과가 더 정확해져요.'; HintEn='A reboot is pending to replace files. Results are more accurate after restarting.' }
   'ADMIN'        = [pscustomobject]@{ No=0;  Ko='관리자 권한'; En='Administrator rights'; HintKo='컴퓨터 설정을 바꿀 수 있는 권한이 있는지 확인합니다.'; HintEn='Checks whether the script has rights to change system settings.' }
 }
@@ -1095,6 +1101,140 @@ function Get-UnattendLines {
   return $out
 }
 
+# ============================================================
+# v1.24.0 (W7): ClearType 글자 평활화 (N20-104, 사용자 지정)
+#   팁·광고 제거(N05-016)는 기존 AdQuiet 섹션이 이미 담당한다.
+# ============================================================
+
+# 레지스트리 값 안전 읽기 (없으면 기본값). StrictMode 에서 없는 속성 접근을 막는다.
+function Get-RegVal {
+  param([string]$Path, [string]$Name, $Default = $null)
+  try {
+    $item = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop
+    $p = $item.PSObject.Properties[$Name]
+    if ($null -eq $p) { return $Default }
+    return $p.Value
+  } catch { return $Default }
+}
+
+# W7: ClearType 켜짐 판정 (순수 함수). FontSmoothingType=2 이고 전체 평활화가 꺼져 있지 않을 때만 켜짐으로 본다.
+function Test-ClearTypeOn {
+  param($FontSmoothing, $FontSmoothingType)
+  if ($null -eq $FontSmoothing -or $null -eq $FontSmoothingType) { return $false }
+  return (([string]$FontSmoothing -ne '0') -and ([string]$FontSmoothingType -eq '2'))
+}
+
+function Get-ClearTypeLines {
+  $out = @()
+  $key = 'HKCU:\Control Panel\Desktop'
+  $fs = Get-RegVal -Path $key -Name 'FontSmoothing' -Default $null
+  $ft = Get-RegVal -Path $key -Name 'FontSmoothingType' -Default $null
+  if (Test-ClearTypeOn -FontSmoothing $fs -FontSmoothingType $ft) {
+    $out += L 'ClearType: PASS - 글자 평활화(ClearType) 켜짐' 'ClearType: PASS - ClearType font smoothing on'
+    return $out
+  }
+  $out += L 'ClearType: WARN - 글자 평활화가 꺼져 있거나 표준 방식입니다 — 글자 가장자리가 계단처럼 보일 수 있습니다' 'ClearType: WARN - Font smoothing is off or standard - edges may look jagged'
+  if ($script:canPromptUser) {
+    $ans = ''
+    try { $ans = Read-Host (L '글자 평활화(ClearType)를 켜시겠습니까? [Y/N]' 'Turn on ClearType font smoothing? [Y/N]') } catch { }
+    if ($ans -match '^(y|yes|예|ㅇ|1)$') {
+      $okSet = $false
+      try {
+        Set-ItemProperty -LiteralPath $key -Name 'FontSmoothing' -Value '2' -ErrorAction Stop
+        Set-ItemProperty -LiteralPath $key -Name 'FontSmoothingType' -Value 2 -ErrorAction Stop
+        $okSet = $true
+      } catch { $okSet = $false }
+      if ($okSet) {
+        $out += L 'ClearType: INFO - 켜기 적용 완료 (해상도·배율 유지, 완전히 반영되려면 로그아웃/재시작이 필요할 수 있음)' 'ClearType: INFO - Turned on (resolution/scale unchanged; sign out or restart may be needed)'
+      } else {
+        $out += L 'ClearType: WARN - 켜기 실패 — 설정 > 시스템 > 디스플레이에서 직접 확인하세요' 'ClearType: WARN - Turn-on failed - check Settings > System > Display'
+      }
+    }
+  }
+  return $out
+}
+
+# ============================================================
+# v1.25.0 (W8): 알림 설정 5건 (마스터·잠금화면·복제 방해금지·알림센터 보관·앱 배너)
+#   앱 이름/내용은 읽지 않고 설정 비트와 개수만 본다. 값 변경은 알림 마스터에서 대화형 Y 일 때만.
+# ============================================================
+
+# W8: 알림 마스터 열림 판정 (순수 함수). 값이 없으면 기본 켜짐으로 본다.
+function Test-NotificationMasterOpenValue {
+  param($ToastEnabled)
+  return ([string]$ToastEnabled -ne '0')
+}
+
+# W8: 앱 알림 설정이 꺼짐인지 (순수 함수).
+function Test-AppNotificationOff {
+  param($Value)
+  return ([string]$Value -eq '0')
+}
+
+function Get-NotificationLines {
+  $out = @()
+  $pushKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
+  $settingsKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings'
+  $toast = Get-RegVal -Path $pushKey -Name 'ToastEnabled' -Default 1
+  $masterOpen = Test-NotificationMasterOpenValue -ToastEnabled $toast
+  if (-not $masterOpen) {
+    $out += L 'Notifications: WARN - 모든 앱 알림 배너가 꺼져 있습니다 (알림 마스터)' 'Notifications: WARN - All app notification banners are off (notification master)'
+    if ($script:canPromptUser) {
+      $ans = ''
+      try { $ans = Read-Host (L '알림 마스터를 켜시겠습니까? [Y/N]' 'Turn the notification master on? [Y/N]') } catch { }
+      if ($ans -match '^(y|yes|예|ㅇ|1)$') {
+        $okSet = $false
+        try { Set-ItemProperty -LiteralPath $pushKey -Name 'ToastEnabled' -Value 1 -ErrorAction Stop; $okSet = $true } catch { $okSet = $false }
+        if ($okSet) {
+          $out += L 'Notifications: INFO - 알림 마스터 켜기 적용 완료' 'Notifications: INFO - Notification master turned on'
+          $masterOpen = $true
+        } else {
+          $out += L 'Notifications: WARN - 켜기 실패 — 설정 > 시스템 > 알림에서 확인하세요' 'Notifications: WARN - Turn-on failed - check Settings > System > Notifications'
+        }
+      } else {
+        $out += L 'Notifications: INFO - 꺼진 상태 유지 — 알림 하위 항목은 건너뜁니다' 'Notifications: INFO - Kept off - notification child items skipped'
+      }
+    }
+    if (-not $masterOpen) { return $out }
+  } else {
+    $out += L 'Notifications: INFO - 알림 마스터 켜짐' 'Notifications: INFO - Notification master on'
+  }
+
+  # N01-094: 잠금 화면 메시지 노출 (비트만 확인, 내용 미독). 키가 없으면 추측하지 않음.
+  $hide = Get-RegVal -Path $settingsKey -Name 'NOC_GLOBAL_SETTING_TOASTS_ENABLED' -Default $null
+  if ($null -ne $hide -and [string]$hide -ne '0') {
+    $out += L 'Notifications: WARN - 잠금 화면에 알림 내용이 그대로 보일 수 있습니다 (개인정보 노출 가능, 내용 자체는 읽지 않음)' 'Notifications: WARN - Lock screen may show notification content (privacy exposure; content not read)'
+  }
+
+  # N01-099: 복제/방해 금지 규칙 (디스플레이 모드는 절대 변경하지 않음).
+  $dnd = Get-RegVal -Path $settingsKey -Name 'NOC_GLOBAL_SETTING_SILENT_ALL_ENABLED' -Default '0'
+  if ([string]$dnd -ne '0') {
+    $out += L 'Notifications: INFO - 방해 금지 규칙이 켜져 있어 알림이 꺼져 있을 수 있습니다 (디스플레이 모드는 변경하지 않음)' 'Notifications: INFO - Do Not Disturb rule is on; notifications may be silenced (display mode untouched)'
+  }
+
+  # N05-004 / N05-005: 앱별 배너·알림센터 보관 개수만 집계 (AUMID 이름은 기록하지 않음).
+  $bannerOff = 0; $centerOff = 0; $appCount = 0
+  try {
+    $apps = @(Get-ChildItem -LiteralPath $settingsKey -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^[A-Za-z0-9_\.\-]+$' })
+    $appCount = $apps.Count
+    foreach ($a in $apps) {
+      $bv = Get-RegVal -Path $a.PSPath -Name 'ShowBanner' -Default 1
+      if (Test-AppNotificationOff -Value $bv) { $bannerOff++ }
+      $cv = Get-RegVal -Path $a.PSPath -Name 'ShowInActionCenter' -Default 1
+      if (Test-AppNotificationOff -Value $cv) { $centerOff++ }
+    }
+  } catch { }
+  if ($appCount -gt 0) {
+    if ($bannerOff -gt 0) {
+      $out += L ("Notifications: INFO - 배너가 꺼진 앱 {0}개 (앱 이름은 기록하지 않음)" -f $bannerOff) ("Notifications: INFO - {0} app(s) with banners off (names not recorded)" -f $bannerOff)
+    }
+    if ($centerOff -gt 0) {
+      $out += L ("Notifications: INFO - 알림 센터에 남지 않는 앱 {0}개 (앱 이름은 기록하지 않음)" -f $centerOff) ("Notifications: INFO - {0} app(s) not kept in Action Center (names not recorded)" -f $centerOff)
+    }
+  }
+  return $out
+}
+
 # W1 #1: 0xC000000D 는 "잘못된 파라미터"라는 범용 NTSTATUS 다. 코드 단독으로 원인을 단정하지 않는다.
 #   UPDATEFAIL 블록에서 이 코드가 보이면 아래 진단 안내를 출력한다(읽기 전용 / 복구 명령 실행 없음).
 #   동반 이벤트(41/1001/7000)의 실제 ID, 최근 KB 는 "읽을 수 있으면 실제 값"을,
@@ -1356,6 +1496,32 @@ if ($SelfTestW5) {
   if (-not (Test-UnattendHit -Content '<UserAccounts/>')) { Write-Output 'OK: unattend absent' } else { Write-Output 'FAIL: unattend absent'; $w5Fail++ }
   Write-Output "SelfTestW5: fail=$w5Fail"
   if ($w5Fail -gt 0) { exit 1 }
+  exit 0
+}
+
+if ($SelfTestW7) {
+  $w7Fail = 0
+  if ((Test-ClearTypeOn -FontSmoothing '2' -FontSmoothingType 2)) { Write-Output 'OK: cleartype on 2/2' } else { Write-Output 'FAIL: cleartype on'; $w7Fail++ }
+  if ((Test-ClearTypeOn -FontSmoothing '1' -FontSmoothingType '2')) { Write-Output 'OK: cleartype on 1/2' } else { Write-Output 'FAIL: cleartype on 1/2'; $w7Fail++ }
+  if (-not (Test-ClearTypeOn -FontSmoothing '0' -FontSmoothingType 2)) { Write-Output 'OK: cleartype smoothing off' } else { Write-Output 'FAIL: cleartype smoothing off'; $w7Fail++ }
+  if (-not (Test-ClearTypeOn -FontSmoothing '2' -FontSmoothingType 1)) { Write-Output 'OK: cleartype standard type' } else { Write-Output 'FAIL: cleartype standard type'; $w7Fail++ }
+  if (-not (Test-ClearTypeOn -FontSmoothing $null -FontSmoothingType $null)) { Write-Output 'OK: cleartype unknown off' } else { Write-Output 'FAIL: cleartype unknown'; $w7Fail++ }
+  Write-Output "SelfTestW7: fail=$w7Fail"
+  if ($w7Fail -gt 0) { exit 1 }
+  exit 0
+}
+
+if ($SelfTestW8) {
+  $w8Fail = 0
+  if ((Test-NotificationMasterOpenValue -ToastEnabled 1)) { Write-Output 'OK: master on' } else { Write-Output 'FAIL: master on'; $w8Fail++ }
+  if (-not (Test-NotificationMasterOpenValue -ToastEnabled 0)) { Write-Output 'OK: master off' } else { Write-Output 'FAIL: master off'; $w8Fail++ }
+  if ((Test-NotificationMasterOpenValue -ToastEnabled '1')) { Write-Output 'OK: master on str' } else { Write-Output 'FAIL: master on str'; $w8Fail++ }
+  if ((Test-NotificationMasterOpenValue -ToastEnabled $null)) { Write-Output 'OK: master default open' } else { Write-Output 'FAIL: master default open'; $w8Fail++ }
+  if ((Test-AppNotificationOff -Value '0')) { Write-Output 'OK: app off' } else { Write-Output 'FAIL: app off'; $w8Fail++ }
+  if (-not (Test-AppNotificationOff -Value '1')) { Write-Output 'OK: app on' } else { Write-Output 'FAIL: app on'; $w8Fail++ }
+  if (-not (Test-AppNotificationOff -Value $null)) { Write-Output 'OK: app unknown on' } else { Write-Output 'FAIL: app unknown'; $w8Fail++ }
+  Write-Output "SelfTestW8: fail=$w8Fail"
+  if ($w8Fail -gt 0) { exit 1 }
   exit 0
 }
 
@@ -5408,6 +5574,24 @@ try {
   foreach ($unl in @(Get-UnattendLines)) { Write-LogEntry $unl }
 } catch {
   Write-LogEntry "Unattend: SKIP - 설치 설정 확인 실패: $($_.Exception.Message)"
+}
+
+# --- ClearType [#N20-104] ---
+Write-ProgressBar "ClearType"
+Write-TestHeader "[ClearType] 글자 평활화(ClearType)가 켜져 있는지 확인합니다."
+try {
+  foreach ($ctl in @(Get-ClearTypeLines)) { Write-LogEntry $ctl }
+} catch {
+  Write-LogEntry "ClearType: SKIP - 글자 평활화 확인 실패: $($_.Exception.Message)"
+}
+
+# --- 알림 설정 [W8] ---
+Write-ProgressBar "Notifications"
+Write-TestHeader "[Notifications] 알림 마스터·잠금 화면 노출·앱별 배너/보관 설정을 확인합니다."
+try {
+  foreach ($nfl in @(Get-NotificationLines)) { Write-LogEntry $nfl }
+} catch {
+  Write-LogEntry "Notifications: SKIP - 알림 설정 확인 실패: $($_.Exception.Message)"
 }
 
 # --- 윈도우 시작 프로그램 개수 확인 ---

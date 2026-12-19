@@ -284,6 +284,8 @@ try {
         @{ Name='SelfTestW3'; Flag='-SelfTestW3'; Need='SelfTestW3:'; Fail='fail=0' },
         @{ Name='SelfTestW4'; Flag='-SelfTestW4'; Need='SelfTestW4:'; Fail='fail=0' },
         @{ Name='SelfTestW5'; Flag='-SelfTestW5'; Need='SelfTestW5:'; Fail='fail=0' },
+        @{ Name='SelfTestW7'; Flag='-SelfTestW7'; Need='SelfTestW7:'; Fail='fail=0' },
+        @{ Name='SelfTestW8'; Flag='-SelfTestW8'; Need='SelfTestW8:'; Fail='fail=0' },
         @{ Name='SelfTestRecycle'; Flag='-SelfTestRecycle'; Need='SelfTestRecycle:'; Fail='fail=0' },
         @{ Name='SelfTestDeleteReview'; Flag='-SelfTestDeleteReview'; Need='SelfTestDeleteReview:'; Fail='fail=0' },
         @{ Name='SelfTestDrivers'; Flag='-SelfTestDrivers'; Need='SelfTestDrivers:'; Fail='fail=0' }
